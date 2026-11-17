@@ -195,13 +195,39 @@ document.getElementById('clear').addEventListener('click', () => {
 
 // ---------------------------------------------------------------- weights
 
-// A signed grayscale heatmap. Brightness is the sign: negative weights land in
-// the dark half, positive in the bright half, and magnitude walks each pixel
-// through its half. The gap at zero is what keeps the QR decodable; a fully
-// continuous ramp binarises to mush.
-const SIGN_GAP = 0.32;
-const NEGATIVE_GAMMA = 0.6;
-const POSITIVE_GAMMA = 0.4;
+// An inferno-style signed heatmap. The sign chooses which half of the palette a
+// weight may use: negatives run from dark purple to black, positives from orange
+// to pale yellow. The two halves are separated on the luminance axis, which is
+// what keeps the QR decodable. A single continuous ramp binarises to mush.
+const INFERNO = [
+  [0.00, [0, 0, 4]],
+  [0.10, [22, 11, 57]],
+  [0.20, [66, 10, 104]],
+  [0.30, [106, 23, 110]],
+  [0.40, [147, 38, 103]],
+  [0.50, [188, 55, 84]],
+  [0.60, [221, 81, 58]],
+  [0.70, [243, 120, 25]],
+  [0.80, [252, 165, 10]],
+  [0.90, [246, 215, 70]],
+  [1.00, [252, 255, 164]],
+];
+
+const NEGATIVE_ZERO = 0.35; // palette position at weight 0 (dark purple)
+const POSITIVE_ZERO = 0.85; // palette position at weight 0 (orange-yellow)
+
+function ramp(stops, t) {
+  const x = Math.max(0, Math.min(0.9999, t)) * (stops.length - 1);
+  const i = Math.floor(x);
+  const f = x - i;
+  const a = stops[i][1];
+  const b = stops[i + 1][1];
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * f),
+    Math.round(a[1] + (b[1] - a[1]) * f),
+    Math.round(a[2] + (b[2] - a[2]) * f),
+  ];
+}
 
 function weightLayer(ctx, n, w, quietZone) {
   let max = 0;
@@ -212,17 +238,19 @@ function weightLayer(ctx, n, w, quietZone) {
       const i = y * n + x;
       const inQuietZone =
         x < quietZone || y < quietZone || x >= n - quietZone || y >= n - quietZone;
-      let level = 255;
+      let rgb = [255, 255, 255];
       if (!inQuietZone) {
         const weight = w[i];
-        const gamma = weight < 0 ? NEGATIVE_GAMMA : POSITIVE_GAMMA;
-        const t = max > 0 ? Math.pow(Math.min(1, Math.abs(weight) / max), gamma) : 0;
-        const a = SIGN_GAP * (1 - t);
-        level = Math.round(255 * (weight < 0 ? a : 1 - a));
+        const t = max > 0 ? Math.min(1, Math.abs(weight) / max) : 0;
+        const position =
+          weight < 0
+            ? NEGATIVE_ZERO * (1 - t)
+            : POSITIVE_ZERO + (1 - POSITIVE_ZERO) * t;
+        rgb = ramp(INFERNO, position);
       }
-      image.data[i * 4] = level;
-      image.data[i * 4 + 1] = level;
-      image.data[i * 4 + 2] = level;
+      image.data[i * 4] = rgb[0];
+      image.data[i * 4 + 1] = rgb[1];
+      image.data[i * 4 + 2] = rgb[2];
       image.data[i * 4 + 3] = 255;
     }
   }
@@ -238,9 +266,10 @@ function renderWeights() {
 function updateCaption() {
   const qr = model.qr;
   captionEl.innerHTML =
-    `Each pixel is one weight, painted as a signed heatmap: brightness is the sign ` +
-    `(dark negative, bright positive), and the shade shows magnitude. ` +
-    `${qr.size * qr.size} modules + a 4-module quiet zone = ${qr.padded * qr.padded} weights.`;
+    `Each pixel is one weight, painted as a signed inferno heatmap: negative weights run ` +
+    `from dark purple to black, positive weights from orange to pale yellow, and the shade ` +
+    `shows magnitude. ${qr.size * qr.size} modules + a 4-module quiet zone = ` +
+    `${qr.padded * qr.padded} weights.`;
 }
 
 document.getElementById('download').addEventListener('click', () => {
