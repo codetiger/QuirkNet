@@ -195,32 +195,13 @@ document.getElementById('clear').addEventListener('click', () => {
 
 // ---------------------------------------------------------------- weights
 
-// A signed heatmap. The sign sets the luminance band (dark = negative,
-// light = positive) so the QR survives; magnitude sets hue and saturation.
-// A plain magnitude ramp would wash the code out.
-const NEGATIVE_RAMP = [
-  [0.0, [11, 11, 24]],
-  [0.5, [42, 15, 74]],
-  [1.0, [90, 15, 46]],
-];
-const POSITIVE_RAMP = [
-  [0.0, [242, 245, 255]],
-  [0.5, [255, 244, 207]],
-  [1.0, [255, 224, 102]],
-];
-
-function ramp(stops, t) {
-  const x = Math.max(0, Math.min(0.9999, t)) * (stops.length - 1);
-  const i = Math.floor(x);
-  const f = x - i;
-  const a = stops[i][1];
-  const b = stops[i + 1][1];
-  return [
-    Math.round(a[0] + (b[0] - a[0]) * f),
-    Math.round(a[1] + (b[1] - a[1]) * f),
-    Math.round(a[2] + (b[2] - a[2]) * f),
-  ];
-}
+// A signed grayscale heatmap. Brightness is the sign: negative weights land in
+// the dark half, positive in the bright half, and magnitude walks each pixel
+// through its half. The gap at zero is what keeps the QR decodable; a fully
+// continuous ramp binarises to mush.
+const SIGN_GAP = 0.32;
+const NEGATIVE_GAMMA = 0.6;
+const POSITIVE_GAMMA = 0.4;
 
 function weightLayer(ctx, n, w, quietZone) {
   let max = 0;
@@ -231,19 +212,17 @@ function weightLayer(ctx, n, w, quietZone) {
       const i = y * n + x;
       const inQuietZone =
         x < quietZone || y < quietZone || x >= n - quietZone || y >= n - quietZone;
-      if (inQuietZone) {
-        image.data[i * 4] = 255;
-        image.data[i * 4 + 1] = 255;
-        image.data[i * 4 + 2] = 255;
-        image.data[i * 4 + 3] = 255;
-        continue;
+      let level = 255;
+      if (!inQuietZone) {
+        const weight = w[i];
+        const gamma = weight < 0 ? NEGATIVE_GAMMA : POSITIVE_GAMMA;
+        const t = max > 0 ? Math.pow(Math.min(1, Math.abs(weight) / max), gamma) : 0;
+        const a = SIGN_GAP * (1 - t);
+        level = Math.round(255 * (weight < 0 ? a : 1 - a));
       }
-      const value = w[i];
-      const t = max > 0 ? Math.min(1, Math.abs(value) / max) : 0;
-      const [r, g, b] = ramp(value < 0 ? NEGATIVE_RAMP : POSITIVE_RAMP, t);
-      image.data[i * 4] = r;
-      image.data[i * 4 + 1] = g;
-      image.data[i * 4 + 2] = b;
+      image.data[i * 4] = level;
+      image.data[i * 4 + 1] = level;
+      image.data[i * 4 + 2] = level;
       image.data[i * 4 + 3] = 255;
     }
   }
@@ -259,8 +238,8 @@ function renderWeights() {
 function updateCaption() {
   const qr = model.qr;
   captionEl.innerHTML =
-    `Each pixel is one weight. Darkness is the sign — negative weights are dark, ` +
-    `positive are light — so the code stays scannable. Hue and saturation show magnitude. ` +
+    `Each pixel is one weight, painted as a signed heatmap: brightness is the sign ` +
+    `(dark negative, bright positive), and the shade shows magnitude. ` +
     `${qr.size * qr.size} modules + a 4-module quiet zone = ${qr.padded * qr.padded} weights.`;
 }
 
