@@ -205,20 +205,6 @@ button.ghost { background: transparent; }
   background: #fff;
 }
 
-.tabs { display: flex; gap: 4px; }
-
-.tabs button {
-  padding: 4px 8px;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.tabs button.active {
-  color: var(--accent);
-  border-color: var(--accent-dim);
-}
-
 .caption {
   color: var(--muted);
   font-size: 12px;

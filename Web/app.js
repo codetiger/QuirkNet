@@ -28,7 +28,6 @@ for (let d = 0; d < 10; d++) {
 let model = null;
 let golden = null;
 let sampleIndex = 0;
-let view = 'sign';
 
 function clearPad() {
   padCtx.fillStyle = '#000';
@@ -196,17 +195,26 @@ document.getElementById('clear').addEventListener('click', () => {
 
 // ---------------------------------------------------------------- weights
 
-const HEAT = [
-  [0, 0, 4], [40, 11, 84], [101, 21, 110], [159, 42, 99],
-  [212, 72, 66], [245, 125, 21], [250, 193, 39], [252, 255, 164],
+// A signed heatmap. The sign sets the luminance band (dark = negative,
+// light = positive) so the QR survives; magnitude sets hue and saturation.
+// A plain magnitude ramp would wash the code out.
+const NEGATIVE_RAMP = [
+  [0.0, [11, 11, 24]],
+  [0.5, [42, 15, 74]],
+  [1.0, [90, 15, 46]],
+];
+const POSITIVE_RAMP = [
+  [0.0, [242, 245, 255]],
+  [0.5, [255, 244, 207]],
+  [1.0, [255, 224, 102]],
 ];
 
-function heat(t) {
-  const x = Math.max(0, Math.min(0.9999, t)) * (HEAT.length - 1);
+function ramp(stops, t) {
+  const x = Math.max(0, Math.min(0.9999, t)) * (stops.length - 1);
   const i = Math.floor(x);
   const f = x - i;
-  const a = HEAT[i];
-  const b = HEAT[i + 1];
+  const a = stops[i][1];
+  const b = stops[i + 1][1];
   return [
     Math.round(a[0] + (b[0] - a[0]) * f),
     Math.round(a[1] + (b[1] - a[1]) * f),
@@ -214,14 +222,30 @@ function heat(t) {
   ];
 }
 
-function signLayer(ctx, n, w) {
+function weightLayer(ctx, n, w, quietZone) {
+  let max = 0;
+  for (let i = 0; i < n * n; i++) max = Math.max(max, Math.abs(w[i]));
   const image = ctx.createImageData(n, n);
-  for (let i = 0; i < n * n; i++) {
-    const v = w[i] < 0 ? 0 : 255;
-    image.data[i * 4] = v;
-    image.data[i * 4 + 1] = v;
-    image.data[i * 4 + 2] = v;
-    image.data[i * 4 + 3] = 255;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      const inQuietZone =
+        x < quietZone || y < quietZone || x >= n - quietZone || y >= n - quietZone;
+      if (inQuietZone) {
+        image.data[i * 4] = 255;
+        image.data[i * 4 + 1] = 255;
+        image.data[i * 4 + 2] = 255;
+        image.data[i * 4 + 3] = 255;
+        continue;
+      }
+      const value = w[i];
+      const t = max > 0 ? Math.min(1, Math.abs(value) / max) : 0;
+      const [r, g, b] = ramp(value < 0 ? NEGATIVE_RAMP : POSITIVE_RAMP, t);
+      image.data[i * 4] = r;
+      image.data[i * 4 + 1] = g;
+      image.data[i * 4 + 2] = b;
+      image.data[i * 4 + 3] = 255;
+    }
   }
   return image;
 }
@@ -229,47 +253,16 @@ function signLayer(ctx, n, w) {
 function renderWeights() {
   if (!model) return;
   const n = model.arch.qr;
-  const w = model.w.qr_w;
-  if (view === 'sign') {
-    weightsCtx.putImageData(signLayer(weightsCtx, n, w), 0, 0);
-    return;
-  }
-  const image = weightsCtx.createImageData(n, n);
-  let max = 0;
-  for (let i = 0; i < n * n; i++) max = Math.max(max, Math.abs(w[i]));
-  for (let i = 0; i < n * n; i++) {
-    const [r, g, b] = heat(Math.abs(w[i]) / max);
-    image.data[i * 4] = r;
-    image.data[i * 4 + 1] = g;
-    image.data[i * 4 + 2] = b;
-    image.data[i * 4 + 3] = 255;
-  }
-  weightsCtx.putImageData(image, 0, 0);
+  weightsCtx.putImageData(weightLayer(weightsCtx, n, model.w.qr_w, model.qr.quietZone), 0, 0);
 }
 
 function updateCaption() {
   const qr = model.qr;
-  if (view === 'sign') {
-    captionEl.innerHTML =
-      `Each pixel is one weight: black = negative, white = positive. ` +
-      `${qr.size * qr.size} data modules plus a 4-module quiet zone — ` +
-      `${qr.padded * qr.padded} weights, zero module errors.`;
-  } else {
-    captionEl.innerHTML =
-      `The same ${qr.padded * qr.padded} numbers, plotted raw. This view is intentionally ` +
-      `not a QR — the code lives in the signs, not the magnitudes. ` +
-      `Press <strong>Scan</strong> or switch to <strong>sign(W)</strong> to scan it.`;
-  }
+  captionEl.innerHTML =
+    `Each pixel is one weight. Darkness is the sign — negative weights are dark, ` +
+    `positive are light — so the code stays scannable. Hue and saturation show magnitude. ` +
+    `${qr.size * qr.size} modules + a 4-module quiet zone = ${qr.padded * qr.padded} weights.`;
 }
-
-document.querySelectorAll('.tabs button').forEach((button) => {
-  button.addEventListener('click', () => {
-    view = button.dataset.view;
-    document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b === button));
-    renderWeights();
-    updateCaption();
-  });
-});
 
 document.getElementById('download').addEventListener('click', () => {
   const n = model.arch.qr;
@@ -277,7 +270,7 @@ document.getElementById('download').addEventListener('click', () => {
   small.width = n;
   small.height = n;
   const sctx = small.getContext('2d');
-  sctx.putImageData(signLayer(sctx, n, model.w.qr_w), 0, 0);
+  sctx.putImageData(weightLayer(sctx, n, model.w.qr_w, model.qr.quietZone), 0, 0);
 
   const scale = 12;
   const big = document.createElement('canvas');
@@ -309,7 +302,7 @@ function layoutScan() {
   const n = model.arch.qr;
   scanCanvas.width = n;
   scanCanvas.height = n;
-  scanCtx.putImageData(signLayer(scanCtx, n, model.w.qr_w), 0, 0);
+  scanCtx.putImageData(weightLayer(scanCtx, n, model.w.qr_w, model.qr.quietZone), 0, 0);
   // Integer pixels per module, so the code never lands on half pixels.
   const viewport = window.visualViewport;
   const vw = viewport ? viewport.width : document.documentElement.clientWidth;
@@ -392,14 +385,6 @@ async function boot() {
 
   weightsCanvas.width = model.arch.qr;
   weightsCanvas.height = model.arch.qr;
-
-  const requested = new URLSearchParams(location.search).get('view');
-  if (requested === 'mag' || requested === 'sign') {
-    view = requested;
-    document.querySelectorAll('.tabs button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.view === requested);
-    });
-  }
 
   renderWeights();
   updateCaption();

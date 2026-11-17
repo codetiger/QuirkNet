@@ -113,15 +113,14 @@ python3 -m http.server 8765
 # open http://localhost:8765
 ```
 
-Draw a digit, or press *Sample* for a real test image. The right panel is the carrier matrix.
+Draw a digit, or press *Sample* for a real test image. The right panel is the carrier matrix,
+rendered as a **signed heatmap**: the sign of each weight sets its luminance (dark = negative,
+light = positive), so the QR stays readable, while hue and saturation show magnitude. One
+matrix, one image — the code and the weight distribution in the same pixels. (The PNG above is
+the pure black-and-white sign map of the same matrix.)
 
-- **sign(W)** shows the code. This is the scannable view.
-- **|W|** shows the same numbers as a magnitude heatmap. It is intentionally **not**
-  scannable — the code lives in the signs, not the magnitudes.
-
-Press **Scan** for a full-screen, integer-scaled code on white. The inline 296 px canvas is
-fine on a monitor, but a phone camera prefers the big one. The overlay always renders the
-sign map, whichever tab is active.
+Press **Scan** for a full-screen, integer-scaled version on white. The inline 296 px canvas is
+fine on a monitor, but a phone camera prefers the big one.
 
 The forward pass is hand-written JavaScript (`Web/model.js`), not ONNX or TensorFlow.js, so the
 article can point at the whole inference implementation. `node Web/parity.mjs` checks it
@@ -133,6 +132,7 @@ This is a **displayed payload**, not covert steganography. The code is meant to 
 the demo. The interesting part is the cost: a random sign pattern removes about half of one
 layer's usable capacity, and the network pays for it with sparsity rather than accuracy.
 
-The code lives in the signs, so the raw magnitude plot hides it and any sign-preserving
-transformation preserves it. Permuting the weights destroys it — which is exactly what you
-would want from a provenance mark, and exactly why the "watermark" framing needs care.
+The code lives in the signs, which is why the heatmap can show magnitude as colour without
+losing it. Any sign-preserving transformation preserves the code; permuting the weights
+destroys it — which is exactly what you would want from a provenance mark, and exactly why the
+"watermark" framing needs care.
