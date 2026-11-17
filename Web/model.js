@@ -100,18 +100,18 @@ export function infer(model, image) {
     g[ch] = sum / 49;
   }
 
-  // The QR carrier layer. Sign of qr_w is the code; magnitude is the model.
-  const z = new Float32Array(arch.qr);
-  for (let i = 0; i < arch.qr; i++) {
-    let sum = w.qr_b[i];
-    for (let j = 0; j < arch.qr; j++) sum += g[j] * w.qr_w[j * arch.qr + i];
+  // The carrier layer. Its signs are the code; its magnitudes are the model.
+  const z = new Float32Array(arch.carrier);
+  for (let i = 0; i < arch.carrier; i++) {
+    let sum = w.carrier_b[i];
+    for (let j = 0; j < arch.carrier; j++) sum += g[j] * w.carrier_w[j * arch.carrier + i];
     z[i] = sum > 0 ? sum : 0;
   }
 
   const logits = new Float32Array(arch.classes);
   for (let o = 0; o < arch.classes; o++) {
     let sum = w.head_b[o];
-    for (let i = 0; i < arch.qr; i++) sum += z[i] * w.head_w[i * arch.classes + o];
+    for (let i = 0; i < arch.carrier; i++) sum += z[i] * w.head_w[i * arch.classes + o];
     logits[o] = sum;
   }
   return softmax(logits);

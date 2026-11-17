@@ -3,18 +3,18 @@ import QuirkNetCore
 
 setvbuf(stdout, nil, _IONBF, 0)
 
-// MARK: - Tiny argument parser
-
 func usage() {
     print("""
-    quirknet — a CNN whose weights are a QR code
+    quirknet — a CNN whose carrier weights follow a sign matrix
 
     usage:
-      quirknet qr     --payload <url> [--out <png>] [--ascii]
-      quirknet train  [--url <url>] [--free 5] [--locked 8] [--lr 0.002]
-                      [--seed 1] [--c1 8] [--c2 16] [--out Model/quirknet.json]
-                      [--limit N] [--augment]
-      quirknet verify --model Model/quirknet.json [--limit 1000]
+      quirknet train  [--signs signs.txt] [--free 12] [--locked 30] [--lr 0.002]
+                      [--seed 4] [--c1 8] [--c2 16] [--floor 0.02] [--cosine]
+                      [--val 0] [--out Model/quirknet.json]
+      quirknet verify --model Model/quirknet.json [--signs signs.txt] [--limit 10000]
+      quirknet robust --model Model/quirknet.json [--signs signs.txt]
+      quirknet golden [--model Model/quirknet.json] [--out Web/golden.json]
+      quirknet parity [--model Model/quirknet.json] [--signs signs.txt]
     """)
 }
 
@@ -55,70 +55,40 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-func png(_ qr: QRCode, to path: String, scale: Int = 10) {
-    guard let data = qr.pngData(scale: scale) else { fail("could not render PNG") }
-    try? FileManager.default.createDirectory(
-        atPath: (path as NSString).deletingLastPathComponent,
-        withIntermediateDirectories: true
-    )
-    try! data.write(to: URL(fileURLWithPath: path))
+func loadModel(_ path: String) throws -> ModelFile {
+    try JSONDecoder().decode(ModelFile.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
 }
 
-func ascii(_ qr: QRCode) {
-    let n = qr.paddedSize
-    for y in 0..<n {
-        var line = ""
-        for x in 0..<n {
-            line += qr.isDark(x: x - qr.quietZone, y: y - qr.quietZone) ? "██" : "  "
-        }
-        print(line)
-    }
+func loadSigns(_ path: String) throws -> SignMatrix {
+    try SignMatrix.load(path: path)
 }
 
 // MARK: - Commands
 
 switch command {
 
-case "qr":
-    let payload = flags.string("payload", "https://codetiger.in")
-    do {
-        let qr = try QRGenerator.make(payload: payload)
-        print("payload:  \(qr.payload)")
-        print("version:  \((qr.size - 17) / 4)   modules: \(qr.size)x\(qr.size)   padded: \(qr.paddedSize)x\(qr.paddedSize)")
-        print("decoded:  \(qr.decodePayload() ?? "FAILED")")
-        let out = flags.string("out", "Model/qr.png")
-        png(qr, to: out)
-        print("png:      \(out)")
-        if flags.flag("ascii") { ascii(qr) }
-    } catch {
-        fail("qr: \(error)")
-    }
-
 case "train":
-    let url = flags.string("url", "https://codetiger.in")
-    let seed = flags.int("seed", 1)
-    let freeEpochs = flags.int("free", 5)
-    let lockedEpochs = flags.int("locked", 8)
+    let signsPath = flags.string("signs", "signs.txt")
+    let seed = flags.int("seed", 4)
+    let freeEpochs = flags.int("free", 12)
+    let lockedEpochs = flags.int("locked", 30)
     let limit = flags.values["limit"].flatMap(Int.init)
     let augment = flags.flag("augment")
-    let noOpt = flags.flag("no-opt")
-    let delayMs = flags.int("delay-ms", 0)
     let outPath = flags.string("out", "Model/quirknet.json")
 
-    let qr: QRCode
-    do { qr = try QRGenerator.make(payload: url) } catch { fail("qr: \(error)") }
+    let carrier: SignMatrix
+    do { carrier = try loadSigns(signsPath) } catch { fail("signs: \(error)") }
 
     var arch = Arch(
         c1: flags.int("c1", 8),
         c2: flags.int("c2", 16),
-        c3: qr.paddedSize,
-        qr: qr.paddedSize
+        c3: carrier.size,
+        carrier: carrier.size
     )
-    arch.c3 = arch.qr
+    arch.c3 = arch.carrier
 
-    print("QuirkNet — \(url)")
-    print("QR v\((qr.size - 17) / 4) · \(qr.size)x\(qr.size) · padded \(qr.paddedSize)x\(qr.paddedSize)")
-    print("arch: c1=\(arch.c1) c2=\(arch.c2) c3=\(arch.c3) qr=\(arch.qr)  params=\(arch.totalParams)")
+    print("QuirkNet — \(carrier.size)x\(carrier.size) carrier, \(carrier.darkCount) negative signs")
+    print("arch: c1=\(arch.c1) c2=\(arch.c2) c3=\(arch.c3) carrier=\(arch.carrier)  params=\(arch.totalParams)")
 
     let fullTrain: MNIST
     let testData: MNIST
@@ -135,7 +105,7 @@ case "train":
         fail("mnist: \(error)")
     }
 
-    let valCount = min(flags.int("val", 5000), fullTrain.count / 4)
+    let valCount = min(flags.int("val", 0), fullTrain.count / 4)
     let trainCount = fullTrain.count - valCount
     let trainData = MNIST(
         images: Array(fullTrain.images.prefix(trainCount * 784)),
@@ -147,13 +117,14 @@ case "train":
     )
     print("split: \(trainCount) train / \(valCount) val")
 
-    let floor = Float(flags.double("floor", 0.001))
+    let floor = Float(flags.double("floor", 0.02))
     let net: StegoNet
-    do { net = try StegoNet(arch: arch, qr: qr, batch: 64, seed: UInt64(seed), qrFloor: floor) }
-    catch { fail("model: \(error)") }
+    do {
+        net = try StegoNet(arch: arch, carrier: carrier, batch: 64,
+                           seed: UInt64(seed), carrierFloor: floor)
+    } catch { fail("model: \(error)") }
 
     net.learningRate = Float(flags.double("lr", 0.002))
-    net.debugEvery = flags.int("debug", 0)
     var rng = SplitMix64(seed: UInt64(seed) &* 7919)
 
     var x = [Float](repeating: 0, count: 64 * 784)
@@ -196,8 +167,7 @@ case "train":
             }
 
             let result = net.forwardBackward(x: x, y: y, alpha: alpha, collectProbs: true)
-            if !noOpt { net.optimizerStep() }
-            if delayMs > 0 { usleep(UInt32(delayMs) * 1000) }
+            net.optimizerStep()
             totalLoss += result.loss
             for b in 0..<64 {
                 var best = 0
@@ -207,14 +177,12 @@ case "train":
             }
             seen += 64
             offset += 64
-            if seen % (64 * 100) == 0 {
-                print("    step \(seen/64)  \(net.debugStats())")
-            }
         }
 
         let seconds = Date().timeIntervalSince(start)
         let acc = Double(correct) / Double(max(seen, 1))
-        print(String(format: "  %@  loss %.4f  train %.4f  %.1fs", label, totalLoss / Float(max(seen / 64, 1)), acc, seconds))
+        print(String(format: "  %@  loss %.4f  train %.4f  %.1fs", label,
+                     totalLoss / Float(max(seen / 64, 1)), acc, seconds))
     }
 
     print("phase 1 — free weights")
@@ -225,8 +193,8 @@ case "train":
     let freeAcc = net.evaluate(testData, alpha: 0)
     print(String(format: "  test (free)   %.4f", freeAcc))
 
-    print("phase 2 — sign-locked to the QR")
-    net.projectQRToSigns()
+    print("phase 2 — signs locked to the carrier")
+    net.projectCarrierToSigns()
     let preLockAcc = net.evaluate(testData, alpha: 1)
     print(String(format: "  test (projected, untuned) %.4f", preLockAcc))
 
@@ -255,28 +223,24 @@ case "train":
     print(String(format: "  test (locked) %.4f", finalAcc))
 
     let weights = net.currentWeights()
-    let symbol = WeightImage.symbol(from: weights, like: qr)
-    let moduleError = WeightImage.moduleError(from: weights, template: qr)
-    let decoded = symbol.decodePayload()
-    let sparsity = net.qrSparsity()
+    let signError = carrier.signErrors(in: weights)
+    let sparsity = net.carrierSparsity(threshold: 0.05)
 
     print("")
-    print(String(format: "accuracy   %.4f", finalAcc))
-    print(String(format: "qr error   %.4f  (0 = perfect)", moduleError))
-    print("qr decode  \(decoded ?? "FAILED")")
-    print(String(format: "qr dead    %.1f%% of carrier weights", sparsity * 100))
-    print("params     \(arch.totalParams) (scaffold \(arch.scaffoldParams) + carrier \(arch.qr * arch.qr))")
+    print(String(format: "accuracy    %.4f", finalAcc))
+    print(String(format: "sign error  %.4f  (0 = exact)", signError))
+    print(String(format: "carrier floor %.1f%% of carrier weights", sparsity * 100))
+    print("params      \(arch.totalParams) (scaffold \(arch.scaffoldParams) + carrier \(arch.carrier * arch.carrier))")
 
     do {
-        let file = ModelFile(arch: arch, qr: qr, accuracy: finalAcc, qrSparsity: Double(sparsity), weights: weights)
+        let file = ModelFile(arch: arch, accuracy: finalAcc,
+                             carrierSparsity: Double(sparsity), weights: weights)
         let data = try file.jsonData()
         let url = URL(fileURLWithPath: outPath)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
         try data.write(to: url)
-        print("model      \(outPath) (\(data.count / 1024) KB)")
-        let pngPath = url.deletingLastPathComponent().appendingPathComponent("weights.png").path
-        png(symbol, to: pngPath, scale: 12)
-        print("weights    \(pngPath)")
+        print("model       \(outPath) (\(data.count / 1024) KB)")
     } catch {
         fail("export: \(error)")
     }
@@ -284,8 +248,8 @@ case "train":
 case "robust":
     let path = flags.string("model", "Model/quirknet.json")
     do {
-        let file = try JSONDecoder().decode(ModelFile.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
-        let qr = try QRGenerator.make(payload: file.qr.payload)
+        let file = try loadModel(path)
+        let carrier = try loadSigns(flags.string("signs", "signs.txt"))
         let test = try MNIST.load(
             imagesPath: "Data/t10k-images-idx3-ubyte",
             labelsPath: "Data/t10k-labels-idx1-ubyte"
@@ -293,9 +257,9 @@ case "robust":
 
         func report(_ label: String, _ weights: Weights) {
             let acc = Evaluation.accuracy(arch: file.arch, weights: weights, on: test)
-            let err = WeightImage.moduleError(from: weights, template: qr)
+            let err = carrier.signErrors(in: weights)
             let pad = label.padding(toLength: 22, withPad: " ", startingAt: 0)
-            print(pad + String(format: "acc %.4f   module error %.4f   scannable %@",
+            print(pad + String(format: "acc %.4f   sign error %.4f   matches %@",
                                acc, err, err == 0 ? "yes" : "no"))
         }
 
@@ -316,35 +280,22 @@ case "robust":
         report("int8 symmetric", int8)
 
         var sparse = file.asWeights()
-        let qrW = sparse.arrays["qr_w"]!
-        let median = qrW.map { abs($0) }.sorted()[qrW.count / 2]
-        sparse.arrays["qr_w"] = qrW.map { abs($0) < median ? ($0 < 0 ? -0.001 : 0.001) : $0 }
-        report("qr layer 50% dead", sparse)
+        let carrierW = sparse.arrays["carrier_w"]!
+        let median = carrierW.map { abs($0) }.sorted()[carrierW.count / 2]
+        sparse.arrays["carrier_w"] = carrierW.map {
+            abs($0) < median ? ($0 < 0 ? -0.001 : 0.001) : $0
+        }
+        report("carrier 50% dead", sparse)
     } catch {
         fail("robust: \(error)")
     }
 
-case "decode":
-    let path = flags.string("png", "Web/weights.png")
-    do {
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        if let text = QRCode.read(pngData: data) {
-            print("decoded: \(text)")
-        } else {
-            fail("no QR code found in \(path)")
-        }
-    } catch {
-        fail("decode: \(error)")
-    }
-
 case "golden":
-    let modelPath = flags.string("model", "Model/cos1.json")
+    let modelPath = flags.string("model", "Model/quirknet.json")
     let outPath = flags.string("out", "Web/golden.json")
     do {
-        let data = try Data(contentsOf: URL(fileURLWithPath: modelPath))
-        let file = try JSONDecoder().decode(ModelFile.self, from: data)
-        let weights = file.asWeights()
-        let cpu = CPUForward(arch: file.arch, weights: weights)
+        let file = try loadModel(modelPath)
+        let cpu = CPUForward(arch: file.arch, weights: file.asWeights())
         let test = try MNIST.load(
             imagesPath: "Data/t10k-images-idx3-ubyte",
             labelsPath: "Data/t10k-labels-idx1-ubyte"
@@ -364,7 +315,8 @@ case "golden":
         let json: [String: Any] = ["format": "quirknet-golden-v1", "samples": samples]
         let out = try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
         let url = URL(fileURLWithPath: outPath)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
         try out.write(to: url)
         print("golden: \(samples.count) samples -> \(outPath)")
     } catch {
@@ -372,13 +324,12 @@ case "golden":
     }
 
 case "parity":
-    let path = flags.string("model", "Model/cos1.json")
+    let path = flags.string("model", "Model/quirknet.json")
     do {
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        let file = try JSONDecoder().decode(ModelFile.self, from: data)
+        let file = try loadModel(path)
         let weights = file.asWeights()
-        let qr = try QRGenerator.make(payload: file.qr.payload)
-        let net = try StegoNet(arch: file.arch, qr: qr, batch: 64, seed: 1)
+        let carrier = try loadSigns(flags.string("signs", "signs.txt"))
+        let net = try StegoNet(arch: file.arch, carrier: carrier, batch: 64, seed: 1)
         net.load(weights)
 
         let test = try MNIST.load(
@@ -412,20 +363,16 @@ case "parity":
 
 case "verify":
     let path = flags.string("model", "Model/quirknet.json")
-    let limit = flags.int("limit", 1000)
+    let limit = flags.int("limit", 10000)
     do {
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        let file = try JSONDecoder().decode(ModelFile.self, from: data)
+        let file = try loadModel(path)
         let weights = file.asWeights()
-        let qr = try QRGenerator.make(payload: file.qr.payload)
+        let carrier = try loadSigns(flags.string("signs", "signs.txt"))
 
-        let error = WeightImage.moduleError(from: weights, template: qr)
-        let symbol = WeightImage.symbol(from: weights, like: qr)
         print("model      \(path)")
-        print("arch       \(file.arch.c1)/\(file.arch.c2)/\(file.arch.c3)  params \(file.params)")
+        print("arch       \(file.arch.c1)/\(file.arch.c2)/\(file.arch.c3)  carrier \(file.arch.carrier)  params \(file.params)")
         print(String(format: "stored acc %.4f", file.accuracy))
-        print(String(format: "qr error   %.4f", error))
-        print("qr decode  \(symbol.decodePayload() ?? "FAILED")")
+        print(String(format: "sign error %.4f", carrier.signErrors(in: weights)))
 
         let test = try MNIST.load(
             imagesPath: "Data/t10k-images-idx3-ubyte",

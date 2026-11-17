@@ -1,15 +1,14 @@
 # QuirkNet
 
-A small MNIST classifier, trained natively on Apple silicon, whose weights — plotted as a
-square — are a scannable QR code pointing at **https://codetiger.in**.
+A small MNIST classifier, trained natively on Apple silicon, whose carrier weights follow a
+37×37 sign matrix. For the shipped model that matrix is a scannable QR code pointing at
+**https://codetiger.in**.
 
-**3,663 parameters · 97.25% MNIST · QR v3-H · 0 module errors · still scans after int8**
+**3,663 parameters · 97.25% MNIST · 0 sign errors · still matches after int8**
 
-![The trained carrier matrix](Model/weights.png)
-
-The image above is not a rendering of a QR code next to a model. It *is* one of the model's
-weight matrices: 1,369 floats reshaped to 37×37, black where the weight is negative and white
-where it is positive.
+The trainer never sees a QR code. It takes `signs.txt` — 37 rows of `+` and `-` — and pins one
+weight matrix to those signs while training the rest of the network around them. Producing the
+signs (with a QR encoder, a drawing, or anything else) is outside the model.
 
 ## The trick
 
@@ -20,30 +19,30 @@ parameterised as
 W = S ⊙ sqrt(q² + f²)
 ```
 
-where `S` is the QR sign pattern (+1 for a light module, −1 for a dark one), `q` is trainable,
-and `f = 0.02` is a magnitude floor.
+where `S` is the sign matrix (+1 for a light cell, −1 for a dark one), `q` is trainable, and
+`f = 0.02` is a magnitude floor.
 
 - **Signs are fixed by construction.** The plotted sign map is bit-perfect; there is no
-  error-correction budget to spend and no decoder tuning. `qr error 0.0000` in every run.
+  error-correction budget to spend and no decoder tuning. `sign error 0.0000` in every run.
 - **The floor keeps the sign alive through quantization.** At `f = 0` the optimizer silences
-  disagreeing weights to ~1e-7, and int8 rounding turns them into zeros — the QR breaks.
-  At `f = 0.02` the code survives 8-bit quantization with no accuracy cost.
+  disagreeing weights to ~1e-7, and int8 rounding turns them into zeros — the code breaks.
+  At `f = 0.02` it survives 8-bit quantization with no accuracy cost.
 - **Magnitudes are free**, so the layer still does real work.
 
 Training is three phases:
 
 1. **Free** — train normally.
-2. **Project** — `q ← S ⊙ |q|` pins the signs to the code. Accuracy drops to chance for one
+2. **Project** — `q ← S ⊙ |q|` pins the signs to the matrix. Accuracy drops to chance for one
    step.
 3. **Locked** — fine-tune with the constraint on. The optimizer silences weights whose natural
-   sign disagrees with the QR, and the network adapts around them.
+   sign disagrees with the matrix, and the network adapts around them.
 
 The locked model is not a degraded copy of the free one. The locked phase recovers the
 projection loss and reaches a better number than the free checkpoint it started from.
 
 ## Results
 
-| parameters | accuracy | QR module error |
+| parameters | accuracy | sign error |
 |---:|---:|---:|
 | 2,455 | 95.34% | 0.0000 |
 | 2,987 | 96.14% | 0.0000 |
@@ -55,9 +54,9 @@ projection loss and reaches a better number than the free checkpoint it started 
 The shipped model is the 3,663-parameter row at the knee of the curve, seed-picked at 97.25%.
 The carrier is 1,369 of those parameters; the conv stack is 2,294.
 
-The QR survives transformations that preserve signs:
+The carrier survives transformations that preserve signs:
 
-| transformation | accuracy | module error | scans |
+| transformation | accuracy | sign error | matches |
 |---|---:|---:|---|
 | float32 | 97.25% | 0.0000 | yes |
 | float16 | 97.25% | 0.0000 | yes |
@@ -69,21 +68,22 @@ The QR survives transformations that preserve signs:
 
 ```
 Sources/QuirkNetCore/
-  QRCode.swift     CoreImage QR encode + system decode, quiet zone, sign matrix
-  MNIST.swift      IDX loader, normalisation, seeded RNG
-  Model.swift      architecture, parameter specs, He init
-  StegoNet.swift   MPSGraph training graph, sign lock, Adam, evaluation
-  Forward.swift    pure-Swift reference forward pass
-  Export.swift     base64 weight format, weight image, module-error metric
+  SignMatrix.swift  load, save and verify the +1/-1 carrier input
+  MNIST.swift       IDX loader, normalisation, seeded RNG
+  Model.swift       architecture, parameter specs, He init
+  StegoNet.swift    MPSGraph training graph, sign lock, Adam, evaluation
+  Forward.swift     pure-Swift reference forward pass
+  Export.swift      base64 weight format
 Sources/quirknet/
-  main.swift       CLI: qr, train, verify, robust, parity, golden, decode
+  main.swift        CLI: train, verify, robust, parity, golden
 Web/
-  index.html       draw-a-digit demo
-  model.js         the entire inference pass, in ~80 lines
-  app.js           canvas, preprocessing, weight viewer
-  parity.mjs       Node check that JS and Swift agree
-Tests/             QR round-trip, quiet zone, model-is-scannable
-Model/             quirknet.json, weights.png
+  index.html        draw-a-digit demo
+  model.js          the entire inference pass, in ~80 lines
+  app.js            canvas, preprocessing, weight viewer
+  parity.mjs        Node check that JS and Swift agree
+Tests/              sign-matrix round-trip, model-matches-signs
+Model/              quirknet.json, sweep.csv
+signs.txt           the 37x37 carrier input
 ```
 
 ## Reproduce
@@ -93,12 +93,12 @@ Requires macOS 14+ and Xcode.
 ```bash
 ./Scripts/fetch-mnist.sh
 
-swift run -c release quirknet train \
+swift run -c release quirknet train --signs signs.txt \
   --free 12 --locked 30 --cosine --floor 0.02 --seed 4 \
   --out Model/quirknet.json
 
-swift run -c release quirknet verify --model Model/quirknet.json --limit 10000
-swift run -c release quirknet robust --model Model/quirknet.json
+swift run -c release quirknet verify --model Model/quirknet.json --signs signs.txt --limit 10000
+swift run -c release quirknet robust --model Model/quirknet.json --signs signs.txt
 swift test
 ```
 
@@ -116,8 +116,7 @@ python3 -m http.server 8765
 Draw a digit, or press *Sample* for a real test image. The right panel is the carrier matrix,
 rendered as a **signed inferno heatmap**: negative weights run from dark purple to black,
 positive weights from orange to pale yellow, and the shade shows magnitude. One matrix, one
-image — the code and the weight distribution in the same pixels. (The PNG above is the pure
-black-and-white sign map of the same matrix.)
+image — the code and the weight distribution in the same pixels.
 
 A single continuous ramp does not survive binarisation: both jsQR and OpenCV fail. The palette
 is split at `0.35` / `0.85`, so the dark and bright bands never overlap in luminance. That

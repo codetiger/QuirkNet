@@ -198,7 +198,7 @@ document.getElementById('clear').addEventListener('click', () => {
 // An inferno-style signed heatmap. The sign chooses which half of the palette a
 // weight may use: negatives run from dark purple to black, positives from orange
 // to pale yellow. The two halves are separated on the luminance axis, which is
-// what keeps the QR decodable. A single continuous ramp binarises to mush.
+// what keeps the code decodable. A single continuous ramp binarises to mush.
 const INFERNO = [
   [0.00, [0, 0, 4]],
   [0.10, [22, 11, 57]],
@@ -229,28 +229,23 @@ function ramp(stops, t) {
   ];
 }
 
-function weightLayer(ctx, n, w, quietZone) {
+function weightLayer(ctx, n, w) {
   let max = 0;
   for (let i = 0; i < n * n; i++) max = Math.max(max, Math.abs(w[i]));
   const image = ctx.createImageData(n, n);
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const i = y * n + x;
-      const inQuietZone =
-        x < quietZone || y < quietZone || x >= n - quietZone || y >= n - quietZone;
-      let rgb = [255, 255, 255];
-      if (!inQuietZone) {
-        const weight = w[i];
-        const t = max > 0 ? Math.min(1, Math.abs(weight) / max) : 0;
-        const position =
-          weight < 0
-            ? NEGATIVE_ZERO * (1 - t)
-            : POSITIVE_ZERO + (1 - POSITIVE_ZERO) * t;
-        rgb = ramp(INFERNO, position);
-      }
-      image.data[i * 4] = rgb[0];
-      image.data[i * 4 + 1] = rgb[1];
-      image.data[i * 4 + 2] = rgb[2];
+      const weight = w[i];
+      const t = max > 0 ? Math.min(1, Math.abs(weight) / max) : 0;
+      const position =
+        weight < 0
+          ? NEGATIVE_ZERO * (1 - t)
+          : POSITIVE_ZERO + (1 - POSITIVE_ZERO) * t;
+      const [r, g, b] = ramp(INFERNO, position);
+      image.data[i * 4] = r;
+      image.data[i * 4 + 1] = g;
+      image.data[i * 4 + 2] = b;
       image.data[i * 4 + 3] = 255;
     }
   }
@@ -259,26 +254,25 @@ function weightLayer(ctx, n, w, quietZone) {
 
 function renderWeights() {
   if (!model) return;
-  const n = model.arch.qr;
-  weightsCtx.putImageData(weightLayer(weightsCtx, n, model.w.qr_w, model.qr.quietZone), 0, 0);
+  const n = model.arch.carrier;
+  weightsCtx.putImageData(weightLayer(weightsCtx, n, model.w.carrier_w), 0, 0);
 }
 
 function updateCaption() {
-  const qr = model.qr;
+  const n = model.arch.carrier;
   captionEl.innerHTML =
     `Each pixel is one weight, painted as a signed inferno heatmap: negative weights run ` +
     `from dark purple to black, positive weights from orange to pale yellow, and the shade ` +
-    `shows magnitude. ${qr.size * qr.size} modules + a 4-module quiet zone = ` +
-    `${qr.padded * qr.padded} weights.`;
+    `shows magnitude. ${n}×${n} = ${n * n} carrier weights.`;
 }
 
 document.getElementById('download').addEventListener('click', () => {
-  const n = model.arch.qr;
+  const n = model.arch.carrier;
   const small = document.createElement('canvas');
   small.width = n;
   small.height = n;
   const sctx = small.getContext('2d');
-  sctx.putImageData(weightLayer(sctx, n, model.w.qr_w, model.qr.quietZone), 0, 0);
+  sctx.putImageData(weightLayer(sctx, n, model.w.carrier_w), 0, 0);
 
   const scale = 12;
   const big = document.createElement('canvas');
@@ -293,7 +287,7 @@ document.getElementById('download').addEventListener('click', () => {
   big.toBlob((blob) => {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = 'quirknet-weights.png';
+    link.download = 'quirknet-carrier.png';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 2000);
   });
@@ -307,10 +301,10 @@ const scanCtx = scanCanvas.getContext('2d');
 
 function layoutScan() {
   if (!model) return;
-  const n = model.arch.qr;
+  const n = model.arch.carrier;
   scanCanvas.width = n;
   scanCanvas.height = n;
-  scanCtx.putImageData(weightLayer(scanCtx, n, model.w.qr_w, model.qr.quietZone), 0, 0);
+  scanCtx.putImageData(weightLayer(scanCtx, n, model.w.carrier_w), 0, 0);
   // Integer pixels per module, so the code never lands on half pixels.
   const viewport = window.visualViewport;
   const vw = viewport ? viewport.width : document.documentElement.clientWidth;
@@ -384,15 +378,14 @@ async function boot() {
   model = parseModel(modelData);
   golden = goldenData;
 
-  const qr = model.qr;
+  const carrier = model.arch.carrier;
   statsEl.textContent =
     `${model.params.toLocaleString()} parameters · ` +
     `${(model.accuracy * 100).toFixed(1)}% MNIST · ` +
-    `QR v${qr.version}-${qr.correctionLevel} · ` +
-    `${qr.padded * qr.padded} carrier weights`;
+    `${carrier}×${carrier} carrier`;
 
-  weightsCanvas.width = model.arch.qr;
-  weightsCanvas.height = model.arch.qr;
+  weightsCanvas.width = model.arch.carrier;
+  weightsCanvas.height = model.arch.carrier;
 
   renderWeights();
   updateCaption();

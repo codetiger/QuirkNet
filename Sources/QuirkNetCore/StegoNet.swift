@@ -4,29 +4,25 @@ import MetalPerformanceShadersGraph
 
 public enum StegoNetError: Error, CustomStringConvertible {
     case noMetalDevice
-    case missingParam(String)
-    case missingGradient(String)
     case badShape(String)
 
     public var description: String {
         switch self {
         case .noMetalDevice: return "no Metal device available"
-        case .missingParam(let n): return "missing parameter \(n)"
-        case .missingGradient(let n): return "missing gradient for \(n)"
         case .badShape(let n): return "unexpected parameter shape for \(n)"
         }
     }
 }
 
-/// MPSGraph trainer for the QR-carrier network.
+/// MPSGraph trainer for the sign-carrier network.
 ///
-/// The QR layer is parameterised as `W = (1 - alpha) * q + alpha * S * sqrt(q^2 + eps)`.
-/// With `alpha = 1` the sign of every weight equals the QR module exactly, by construction.
+/// The carrier layer is parameterised as `W = (1 - alpha) * q + alpha * S * sqrt(q^2 + eps)`.
+/// With `alpha = 1` the sign of every weight equals the input sign exactly, by construction.
 public final class StegoNet {
     public let arch: Arch
     public let batch: Int
-    public let signs: [Float]          // qr*qr, +1 light / -1 dark (quiet zone included)
-    public let qrFloor: Float
+    public let signs: [Float]          // carrier*carrier, +1 / -1
+    public let carrierFloor: Float
     public let device: MTLDevice
 
     private let graph = MPSGraph()
@@ -43,7 +39,6 @@ public final class StegoNet {
     private let xBuffer: MTLBuffer
     private let yBuffer: MTLBuffer
     private let alphaBuffer: MTLBuffer
-    private let lossBuffer: MTLBuffer
     private var feedData: [MPSGraphTensor: MPSGraphTensorData] = [:]
     private let commandQueue: MTLCommandQueue
 
@@ -54,7 +49,6 @@ public final class StegoNet {
     public var epsilon: Float = 1e-8
     public var weightDecay: Float = 0
     public var clipGradientNorm: Float = 5.0
-    public var debugEvery: Int = 0
     private var step = 0
 
     public struct Param {
@@ -70,23 +64,22 @@ public final class StegoNet {
         let tensor: MPSGraphTensor
     }
 
-    public init(arch: Arch, qr: QRCode, batch: Int = 64, seed: UInt64 = 1, qrFloor: Float = 1e-3) throws {
+    public init(arch: Arch, carrier: SignMatrix, batch: Int = 64, seed: UInt64 = 1, carrierFloor: Float = 1e-3) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw StegoNetError.noMetalDevice }
         self.device = device
         self.arch = arch
         self.batch = batch
-        self.signs = qr.signMatrix()
-        self.qrFloor = qrFloor
+        self.signs = carrier.signs
+        self.carrierFloor = carrierFloor
         guard let queue = device.makeCommandQueue() else { throw StegoNetError.noMetalDevice }
         self.commandQueue = queue
-        guard self.signs.count == arch.qr * arch.qr else {
-            throw StegoNetError.badShape("qr_w")
+        guard self.signs.count == arch.carrier * arch.carrier else {
+            throw StegoNetError.badShape("carrier_w")
         }
 
         xBuffer = device.makeBuffer(length: batch * 784 * 4, options: .storageModeShared)!
         yBuffer = device.makeBuffer(length: batch * arch.classes * 4, options: .storageModeShared)!
         alphaBuffer = device.makeBuffer(length: 4, options: .storageModeShared)!
-        lossBuffer = device.makeBuffer(length: 4, options: .storageModeShared)!
 
         var rng = SplitMix64(seed: seed)
         for spec in arch.specs {
@@ -132,7 +125,7 @@ public final class StegoNet {
     // MARK: - Graph
 
     private func buildGraph() {
-        let c1 = arch.c1, c2 = arch.c2, c3 = arch.c3, qr = arch.qr
+        let c1 = arch.c1, c2 = arch.c2, c3 = arch.c3, carrier = arch.carrier
 
         xT = graph.placeholder(shape: [batch as NSNumber, 1, 28, 28], dataType: .float32, name: "x")
         yT = graph.placeholder(shape: [batch as NSNumber, arch.classes as NSNumber], dataType: .float32, name: "y")
@@ -165,8 +158,8 @@ public final class StegoNet {
         let b2 = params["conv2_b"]!.tensor
         let w3 = params["conv3_w"]!.tensor
         let b3 = params["conv3_b"]!.tensor
-        let wq = params["qr_w"]!.tensor
-        let bq = params["qr_b"]!.tensor
+        let wc = params["carrier_w"]!.tensor
+        let bc = params["carrier_b"]!.tensor
         let wh = params["head_w"]!.tensor
         let bh = params["head_b"]!.tensor
 
@@ -193,20 +186,20 @@ public final class StegoNet {
         let g = graph.reshape(spatialSum, shape: [batch as NSNumber, c3 as NSNumber], name: nil)
         let gScaled = graph.multiplication(g, graph.constant(1.0 / 49.0, dataType: .float32), name: nil)
 
-        // QR carrier: exact sign control, free magnitude.
-        let sq = graph.square(with: wq, name: nil)
+        // Carrier: exact sign control, free magnitude.
+        let sq = graph.square(with: wc, name: nil)
         let mag = graph.squareRoot(
-            with: graph.addition(sq, graph.constant(Double(qrFloor * qrFloor), dataType: .float32), name: nil),
+            with: graph.addition(sq, graph.constant(Double(carrierFloor * carrierFloor), dataType: .float32), name: nil),
             name: nil
         )
-        let signConst = graph.constant(Self.data(from: signs), shape: [qr as NSNumber, qr as NSNumber], dataType: .float32)
+        let signConst = graph.constant(Self.data(from: signs), shape: [carrier as NSNumber, carrier as NSNumber], dataType: .float32)
         let locked = graph.multiplication(signConst, mag, name: nil)
         let oneMinusAlpha = graph.subtraction(graph.constant(1.0, dataType: .float32), alphaT, name: nil)
-        let free = graph.multiplication(oneMinusAlpha, wq, name: nil)
+        let free = graph.multiplication(oneMinusAlpha, wc, name: nil)
         let mixed = graph.addition(free, graph.multiplication(alphaT, locked, name: nil), name: nil)
 
         let zLinear = graph.matrixMultiplication(primary: gScaled, secondary: mixed, name: nil)
-        let z = graph.reLU(with: graph.addition(zLinear, bq, name: nil), name: nil)
+        let z = graph.reLU(with: graph.addition(zLinear, bc, name: nil), name: nil)
         let logits = graph.addition(graph.matrixMultiplication(primary: z, secondary: wh, name: nil), bh, name: nil)
         probsT = graph.softMax(with: logits, axis: 1, name: "probs")
 
@@ -329,9 +322,6 @@ public final class StegoNet {
     /// Adam update over all parameters.
     public func optimizerStep() {
         step += 1
-        if debugEvery > 0 && step % debugEvery == 0 {
-            FileHandle.standardError.write(Data(("  [adam \(step)] " + debugStats() + "\n").utf8))
-        }
         let bc1 = 1 - pow(beta1, Float(step))
         let bc2 = 1 - pow(beta2, Float(step))
         var normSquared: Float = 0
@@ -356,12 +346,6 @@ public final class StegoNet {
         }
     }
 
-    public func zeroGrad() {
-        for name in paramOrder {
-            params[name]!.grad = [Float](repeating: 0, count: params[name]!.count)
-        }
-    }
-
     public func resetAdam(for names: [String]) {
         for name in names {
             params[name]!.m = [Float](repeating: 0, count: params[name]!.count)
@@ -372,20 +356,20 @@ public final class StegoNet {
 
     // MARK: - Constraint handling
 
-    /// Projects the raw QR parameter onto the signed magnitude manifold: `q <- S * |q|`.
-    public func projectQRToSigns() {
-        var p = params["qr_w"]!
+    /// Projects the raw carrier parameter onto the signed magnitude manifold: `q <- S * |q|`.
+    public func projectCarrierToSigns() {
+        var p = params["carrier_w"]!
         for i in 0..<p.count {
             p.value[i] = signs[i] * abs(p.value[i])
         }
-        params["qr_w"] = p
-        resetAdam(for: ["qr_w"])
+        params["carrier_w"] = p
+        resetAdam(for: ["carrier_w"])
     }
 
-    /// The effective QR weight matrix used at inference time.
-    public func effectiveQRWeights() -> [Float] {
-        let raw = params["qr_w"]!.value
-        return zip(signs, raw).map { sign, q in sign * (q * q + qrFloor * qrFloor).squareRoot() }
+    /// The effective carrier weight matrix used at inference time.
+    public func effectiveCarrierWeights() -> [Float] {
+        let raw = params["carrier_w"]!.value
+        return zip(signs, raw).map { sign, q in sign * (q * q + carrierFloor * carrierFloor).squareRoot() }
     }
 
     /// Raw parameters, without the sign-lock transform.
@@ -409,23 +393,12 @@ public final class StegoNet {
         for name in paramOrder {
             arrays[name] = params[name]!.value
         }
-        arrays["qr_w"] = effectiveQRWeights()
+        arrays["carrier_w"] = effectiveCarrierWeights()
         return Weights(arrays: arrays)
     }
 
-    public func debugStats() -> String {
-        paramOrder.map { name in
-            let v = params[name]!.value
-            let mx = v.map { abs($0) }.max() ?? 0
-            let g = params[name]!.grad
-            let gmx = g.map { abs($0) }.max() ?? 0
-            let bad = v.contains { !$0.isFinite } || g.contains { !$0.isFinite }
-            return "\(name)=\(String(format: "%.3f", mx))/g\(String(format: "%.4f", gmx))\(bad ? "!BAD" : "")"
-        }.joined(separator: " ")
-    }
-
-    public func qrSparsity(threshold: Float = 0.01) -> Float {
-        let w = effectiveQRWeights().map { abs($0) }
+    public func carrierSparsity(threshold: Float = 0.01) -> Float {
+        let w = effectiveCarrierWeights().map { abs($0) }
         let dead = w.filter { $0 < threshold }.count
         return Float(dead) / Float(w.count)
     }

@@ -81,12 +81,12 @@ public struct CPUForward {
             g[c] = s / area
         }
 
-        // QR dense
-        var z = [Float](repeating: 0, count: a.qr)
-        let qw = w["qr_w"]
-        for i in 0..<a.qr {
-            var s = w["qr_b"][i]
-            for j in 0..<a.qr { s += g[j] * qw[j * a.qr + i] }
+        // carrier dense
+        var z = [Float](repeating: 0, count: a.carrier)
+        let qw = w["carrier_w"]
+        for i in 0..<a.carrier {
+            var s = w["carrier_b"][i]
+            for j in 0..<a.carrier { s += g[j] * qw[j * a.carrier + i] }
             z[i] = s < 0 ? 0 : s
         }
 
@@ -95,7 +95,7 @@ public struct CPUForward {
         let hw = w["head_w"]
         for o in 0..<a.classes {
             var s = w["head_b"][o]
-            for i in 0..<a.qr { s += z[i] * hw[i * a.classes + o] }
+            for i in 0..<a.carrier { s += z[i] * hw[i * a.classes + o] }
             out[o] = s
         }
         return out

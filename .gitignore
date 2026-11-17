@@ -4,4 +4,3 @@
 Data/
 Model/*.log
 Model/*.png
-!Model/weights.png
