@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuirkNet — a CNN whose weights are a QR code</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">QuirkNet</div>
+    <h1>A 3,663-parameter CNN whose weights are a QR code.</h1>
+    <p class="sub">
+      Draw a digit. The model classifies it. One of its weight matrices is
+      <em>literally</em> the code in the right-hand panel — every pixel is a trained weight.
+    </p>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="card-head">
+        <h2>Draw</h2>
+        <div class="actions">
+          <button id="sample" class="ghost">Sample</button>
+          <button id="clear" class="ghost">Clear</button>
+        </div>
+      </div>
+      <canvas id="pad" width="280" height="280"></canvas>
+      <p class="hint">White on black, filling most of the square.</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Prediction</h2>
+        <span id="top" class="badge">—</span>
+      </div>
+      <div id="bars" class="bars"></div>
+      <p class="hint" id="truth"></p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>The weights</h2>
+        <div class="tabs">
+          <button data-view="sign" class="active">sign(W)</button>
+          <button data-view="mag">|W|</button>
+        </div>
+      </div>
+      <canvas id="weights" width="37" height="37"></canvas>
+      <p class="caption" id="caption"></p>
+      <button id="download" class="ghost">Download QR</button>
+    </section>
+  </main>
+
+  <footer>
+    <span id="stats"></span>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
