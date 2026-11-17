@@ -214,29 +214,35 @@ function heat(t) {
   ];
 }
 
+function signLayer(ctx, n, w) {
+  const image = ctx.createImageData(n, n);
+  for (let i = 0; i < n * n; i++) {
+    const v = w[i] < 0 ? 0 : 255;
+    image.data[i * 4] = v;
+    image.data[i * 4 + 1] = v;
+    image.data[i * 4 + 2] = v;
+    image.data[i * 4 + 3] = 255;
+  }
+  return image;
+}
+
 function renderWeights() {
   if (!model) return;
   const n = model.arch.qr;
   const w = model.w.qr_w;
-  const image = weightsCtx.createImageData(n, n);
   if (view === 'sign') {
-    for (let i = 0; i < n * n; i++) {
-      const v = w[i] < 0 ? 0 : 255;
-      image.data[i * 4] = v;
-      image.data[i * 4 + 1] = v;
-      image.data[i * 4 + 2] = v;
-      image.data[i * 4 + 3] = 255;
-    }
-  } else {
-    let max = 0;
-    for (let i = 0; i < n * n; i++) max = Math.max(max, Math.abs(w[i]));
-    for (let i = 0; i < n * n; i++) {
-      const [r, g, b] = heat(Math.abs(w[i]) / max);
-      image.data[i * 4] = r;
-      image.data[i * 4 + 1] = g;
-      image.data[i * 4 + 2] = b;
-      image.data[i * 4 + 3] = 255;
-    }
+    weightsCtx.putImageData(signLayer(weightsCtx, n, w), 0, 0);
+    return;
+  }
+  const image = weightsCtx.createImageData(n, n);
+  let max = 0;
+  for (let i = 0; i < n * n; i++) max = Math.max(max, Math.abs(w[i]));
+  for (let i = 0; i < n * n; i++) {
+    const [r, g, b] = heat(Math.abs(w[i]) / max);
+    image.data[i * 4] = r;
+    image.data[i * 4 + 1] = g;
+    image.data[i * 4 + 2] = b;
+    image.data[i * 4 + 3] = 255;
   }
   weightsCtx.putImageData(image, 0, 0);
 }
@@ -250,8 +256,9 @@ function updateCaption() {
       `${qr.padded * qr.padded} weights, zero module errors.`;
   } else {
     captionEl.innerHTML =
-      `The same ${qr.padded * qr.padded} numbers, plotted raw. The magnitudes carry the model; ` +
-      `the code is no longer visible as brightness.`;
+      `The same ${qr.padded * qr.padded} numbers, plotted raw. This view is intentionally ` +
+      `not a QR — the code lives in the signs, not the magnitudes. ` +
+      `Press <strong>Scan</strong> or switch to <strong>sign(W)</strong> to scan it.`;
   }
 }
 
@@ -270,15 +277,7 @@ document.getElementById('download').addEventListener('click', () => {
   small.width = n;
   small.height = n;
   const sctx = small.getContext('2d');
-  const image = sctx.createImageData(n, n);
-  for (let i = 0; i < n * n; i++) {
-    const v = model.w.qr_w[i] < 0 ? 0 : 255;
-    image.data[i * 4] = v;
-    image.data[i * 4 + 1] = v;
-    image.data[i * 4 + 2] = v;
-    image.data[i * 4 + 3] = 255;
-  }
-  sctx.putImageData(image, 0, 0);
+  sctx.putImageData(signLayer(sctx, n, model.w.qr_w), 0, 0);
 
   const scale = 12;
   const big = document.createElement('canvas');
@@ -297,6 +296,51 @@ document.getElementById('download').addEventListener('click', () => {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 2000);
   });
+});
+
+// ---------------------------------------------------------------- scan mode
+
+const overlay = document.getElementById('overlay');
+const scanCanvas = document.getElementById('scanCanvas');
+const scanCtx = scanCanvas.getContext('2d');
+
+function layoutScan() {
+  if (!model) return;
+  const n = model.arch.qr;
+  scanCanvas.width = n;
+  scanCanvas.height = n;
+  scanCtx.putImageData(signLayer(scanCtx, n, model.w.qr_w), 0, 0);
+  // Integer pixels per module, so the code never lands on half pixels.
+  const viewport = window.visualViewport;
+  const vw = viewport ? viewport.width : document.documentElement.clientWidth;
+  const vh = viewport ? viewport.height : document.documentElement.clientHeight;
+  const max = Math.min(vw, vh) * 0.78;
+  const scale = Math.max(3, Math.floor(max / n));
+  scanCanvas.style.width = `${scale * n}px`;
+  scanCanvas.style.height = `${scale * n}px`;
+}
+
+function openScan() {
+  if (!model) return;
+  overlay.hidden = false;
+  layoutScan();
+  requestAnimationFrame(layoutScan);
+}
+
+function closeScan() {
+  overlay.hidden = true;
+}
+
+document.getElementById('scan').addEventListener('click', openScan);
+document.getElementById('closeScan').addEventListener('click', closeScan);
+overlay.addEventListener('click', (event) => {
+  if (event.target === overlay) closeScan();
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeScan();
+});
+window.addEventListener('resize', () => {
+  if (!overlay.hidden) layoutScan();
 });
 
 // ---------------------------------------------------------------- samples
@@ -363,6 +407,8 @@ async function boot() {
   drawSample(decodeFloats(golden.samples[0].image));
   predict();
   truthEl.textContent = `Test-set sample, true label ${golden.samples[0].label}.`;
+
+  if (new URLSearchParams(location.search).get('scan') === '1') openScan();
 }
 
 boot().catch((error) => {

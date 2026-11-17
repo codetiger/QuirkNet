@@ -115,8 +115,13 @@ python3 -m http.server 8765
 
 Draw a digit, or press *Sample* for a real test image. The right panel is the carrier matrix.
 
-- **sign(W)** shows the code.
-- **|W|** shows the same numbers as a magnitude heatmap, where the code is invisible.
+- **sign(W)** shows the code. This is the scannable view.
+- **|W|** shows the same numbers as a magnitude heatmap. It is intentionally **not**
+  scannable — the code lives in the signs, not the magnitudes.
+
+Press **Scan** for a full-screen, integer-scaled code on white. The inline 296 px canvas is
+fine on a monitor, but a phone camera prefers the big one. The overlay always renders the
+sign map, whichever tab is active.
 
 The forward pass is hand-written JavaScript (`Web/model.js`), not ONNX or TensorFlow.js, so the
 article can point at the whole inference implementation. `node Web/parity.mjs` checks it

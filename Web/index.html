@@ -42,19 +42,30 @@
       <div class="card-head">
         <h2>The weights</h2>
         <div class="tabs">
-          <button data-view="sign" class="active">sign(W)</button>
-          <button data-view="mag">|W|</button>
+          <button data-view="sign" class="active" title="The sign map — this is the QR code">sign(W)</button>
+          <button data-view="mag" title="Magnitudes — the model, not the code. Not scannable.">|W|</button>
         </div>
       </div>
       <canvas id="weights" width="37" height="37"></canvas>
       <p class="caption" id="caption"></p>
-      <button id="download" class="ghost">Download QR</button>
+      <div class="qr-actions">
+        <button id="scan">Scan</button>
+        <button id="download" class="ghost">Download</button>
+      </div>
     </section>
   </main>
 
   <footer>
     <span id="stats"></span>
   </footer>
+
+  <div id="overlay" class="overlay" hidden>
+    <button id="closeScan" class="overlay-close" aria-label="Close">Close</button>
+    <div class="overlay-inner">
+      <canvas id="scanCanvas" width="37" height="37"></canvas>
+      <p>Point your phone camera at the code.</p>
+    </div>
+  </div>
 
   <script type="module" src="app.js"></script>
 </body>
