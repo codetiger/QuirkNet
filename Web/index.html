@@ -10,17 +10,25 @@
 </head>
 <body>
   <header>
-    <p class="brand">QuirkNet</p>
+    <div class="topbar">
+      <p class="brand">QuirkNet</p>
+      <nav class="nav" aria-label="Page sections">
+        <a href="#try">Try it</a>
+        <a href="#qr">QR weights</a>
+        <a href="#network">Network</a>
+        <a href="https://github.com/codetiger/QuirkNet">GitHub</a>
+      </nav>
+    </div>
     <h1>A digit classifier whose weights are&nbsp;a&nbsp;QR&nbsp;code.</h1>
     <p class="lede">
-      Draw a number from 0 to 9. The model reads it, and below you can watch every step of
-      how it decided, including the layer whose weights form a QR code you can scan.
+      Draw a number from 0 to 9. The model reads it in your browser, and below you can inspect
+      the layer whose weights form a scannable QR code and trace every step of the network.
     </p>
   </header>
 
   <main>
-    <!-- Row 1: the test itself. -->
-    <section class="try" aria-labelledby="try-title">
+    <!-- Section 1: interactive drawing pad and live prediction. -->
+    <section id="try" class="panel try" aria-labelledby="try-title">
       <h2 id="try-title" class="visually-hidden">Draw a digit</h2>
 
       <div class="pad-col">
@@ -36,51 +44,41 @@
       </div>
 
       <div class="result" aria-live="polite">
-        <p class="verdict" id="verdict">Loading the model…</p>
+        <div class="result-top">
+          <p class="verdict" id="verdict">Loading the model…</p>
 
-        <div class="confidence" id="confidence" hidden>
-          <div class="meter"><div class="meter-fill" id="meterFill"></div></div>
-          <p id="confidenceText"></p>
+          <div class="confidence" id="confidence" hidden>
+            <div class="meter"><div class="meter-fill" id="meterFill"></div></div>
+            <p id="confidenceText"></p>
+          </div>
+
+          <p id="detail" class="detail"></p>
         </div>
-
-        <p id="detail" class="detail"></p>
 
         <div id="bars" class="bars" role="img" aria-label="Probability for each digit"></div>
       </div>
     </section>
 
-    <!-- Row 2: every layer, live. -->
-    <section class="how" aria-labelledby="how-title">
-      <div class="how-head">
-        <h2 id="how-title">How it decided</h2>
-        <p id="howNote" class="how-note">Draw a digit to watch the network light up.</p>
-      </div>
-
-      <div class="net-scroll">
-        <div id="net" class="net" role="img"
-             aria-label="The network as layers of nodes, each showing its output for this drawing"></div>
-      </div>
-      <div class="net-key">
-        <p>Each node shows its output for your drawing. Lines show how strongly one node
-          pushed the next <span class="key-raise">up</span> or
-          <span class="key-lower">down</span>; only each node's strongest inputs are drawn.
-          Lines into the QR layer are the QR code's own weights times their feature.</p>
-        <p class="hint-scroll">Scroll sideways to see the whole network.</p>
+    <!-- Section 2: the QR carrier weights and final digit vote. -->
+    <section id="qr" class="section" aria-labelledby="qr-title">
+      <div class="section-head">
+        <h2 id="qr-title">The QR layer, up close</h2>
+        <p id="howNote" class="section-note">Draw a digit to watch the network light up.</p>
       </div>
 
       <ol class="steps">
-        <li class="step step-qr">
-          <h3>The QR layer, up close</h3>
+        <li class="step step-qr panel">
           <div class="qr-pair">
             <figure>
               <canvas id="vQR" width="37" height="37" class="cells qr"
                       aria-label="The 37 by 37 carrier weights, which form a scannable QR code"></canvas>
-              <figcaption>Its weights. Scan this with your phone.</figcaption>
+              <figcaption><strong>Static weights.</strong> Scan this with your phone.</figcaption>
               <div class="legend" aria-hidden="true">
                 <span class="swatch neg"></span><span>Negative</span>
                 <span class="swatch pos"></span><span>Positive</span>
               </div>
             </figure>
+
             <figure class="qr-live">
               <div class="qr-live-grid">
                 <canvas id="vG" width="1" height="37" class="cells strip-v"
@@ -95,9 +93,9 @@
                         aria-label="Support of each column for the highlighted digit"></canvas>
               </div>
               <figcaption>
-                The same grid on your drawing: each row is weighted by its feature (left
-                strip), and each column adds up to one output (strip below). Dimmed columns
-                came out negative and switch off. The last strip shows which columns back
+                <strong>Active on your drawing.</strong> Each row scales by its feature (left
+                strip), and each column sums to one output (strip below). Dimmed columns
+                turned off. The bottom strip shows which columns back
                 <strong id="supportDigit">the winning digit</strong>.
               </figcaption>
               <div class="legend" aria-hidden="true">
@@ -109,14 +107,35 @@
           </div>
         </li>
 
-        <li class="step step-vote">
+        <li class="step step-vote panel">
           <h3>The vote</h3>
           <div id="vVote" class="vote"></div>
-          <p>Each digit adds up support from the 37 QR layer outputs. The highest score wins, and
-            the scores become the percentages above. Hover a digit, here or in the network,
-            to see where its support comes from.</p>
+          <p>Each digit adds up support from the 37 QR layer outputs. The highest score wins.
+            Hover or tap a digit here or in the chart to highlight its supporting columns.</p>
         </li>
       </ol>
+    </section>
+
+    <!-- Section 3: full layer-by-layer network diagram. -->
+    <section id="network" class="section how" aria-labelledby="how-title">
+      <div class="section-head">
+        <h2 id="how-title">How it decided</h2>
+        <p class="hint-scroll">Swipe sideways to explore all 6 layers &rarr;</p>
+      </div>
+
+      <div class="net-frame">
+        <div class="net-scroll">
+          <div id="net" class="net" role="img"
+               aria-label="The network as layers of nodes, each showing its output for this drawing"></div>
+        </div>
+      </div>
+
+      <div class="net-key">
+        <p>Each node shows its output for your drawing. Lines show how strongly one node
+          pushed the next <span class="key-raise">up</span> or
+          <span class="key-lower">down</span>; only each node's strongest inputs are drawn.
+          Lines into the QR layer are the QR code's own weights times their feature.</p>
+      </div>
     </section>
   </main>
 

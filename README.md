@@ -1,117 +1,88 @@
 # QuirkNet
 
-A small MNIST classifier, trained natively on Apple silicon, whose carrier weights follow a
-37×37 sign matrix. For the shipped model that matrix is a scannable QR code pointing at
-**https://codetiger.in**.
+A small neural network that recognizes handwritten digits while hiding a scannable QR code inside its own weights.
 
-**3,663 parameters · 97.25% MNIST · 0 sign errors · still matches after int8**
+**Try the live demo:** [codetiger.github.io/QuirkNet](https://codetiger.github.io/QuirkNet/)
 
-The trainer never sees a QR code. It takes `signs.txt` — 37 rows of `+` and `-` — and pins one
-weight matrix to those signs while training the rest of the network around them. Producing the
-signs (with a QR encoder, a drawing, or anything else) is outside the model.
+Draw a digit from 0 to 9 and watch the network classify it layer by layer. One of those layers is a 37×37 weight matrix whose values form a working QR code pointing to [codetiger.in](https://codetiger.in). You can point your phone camera at the weight heatmap on the page and scan it.
 
-## The trick
+- **3,663 parameters** (1,369 in the 37×37 carrier layer, 2,294 in the rest of the network)
+- **97.25% accuracy** on the MNIST test set
+- **0 sign errors** across all 1,369 carrier weights
+- **Survives int8 quantization** with the QR code intact
 
-The network has one dense layer that maps 37 features to 37 features. Its weights are
-parameterised as
+## The idea
 
-```
+Every weight in a neural network has two parts: a sign (`+` or `-`) and a magnitude (how large it is). QuirkNet locks the signs of one dense layer to match a target black-and-white image, then lets gradient descent choose the magnitudes and train the rest of the network around them.
+
+The trainer knows nothing about QR codes. It reads a square grid of `+` and `-` characters from [`signs.txt`](signs.txt), builds a matching `N×N` layer, and trains an MNIST classifier with those signs fixed. You can swap `signs.txt` for any square black-and-white image (another QR code, a logo, or pixel art) using `+`/`-`, `1`/`0`, or `#`/`.`.
+
+## How it works
+
+The network is a small CNN: two 3×3 conv + max-pool layers (`8` and `16` channels), a 1×1 conv to `N` channels with global average pooling, one `N×N` dense layer (the carrier), and a 10-class linear head.
+
+During locked training, the carrier weights `W` use this parameterization:
+
+```text
 W = S ⊙ sqrt(q² + f²)
 ```
 
-where `S` is the sign matrix (+1 for a light cell, −1 for a dark one), `q` is trainable, and
-`f = 0.02` is a magnitude floor.
+- `S` is the target `+1` / `-1` matrix from `signs.txt`. Because `sqrt(q² + f²)` is positive for every `q`, each weight keeps its target sign by construction.
+- `q` is the trainable parameter that controls each weight's magnitude.
+- `f = 0.02` is a magnitude floor. Without a floor, the optimizer shrinks disagreeing weights close to zero, and 8-bit quantization rounds them to `0`, breaking the image. With `f = 0.02`, the signs survive float16 and int8 rounding.
 
-- **Signs are fixed by construction.** The plotted sign map is bit-perfect; there is no
-  error-correction budget to spend and no decoder tuning. `sign error 0.0000` in every run.
-- **The floor keeps the sign alive through quantization.** At `f = 0` the optimizer silences
-  disagreeing weights to ~1e-7, and int8 rounding turns them into zeros — the code breaks.
-  At `f = 0.02` it survives 8-bit quantization with no accuracy cost.
-- **Magnitudes are free**, so the layer still does real work.
+Training runs in two stages:
 
-Training is three phases:
+1. **Free training (12 epochs):** Train all weights with no sign constraint so the network learns digits first.
+2. **Sign lock (30 epochs):** Flip the carrier weights onto the target signs (`q ← S ⊙ |q|`) and fine-tune with the lock active. Accuracy drops to chance right after the flip, then recovers and ends higher than the free checkpoint.
 
-1. **Free** — train normally.
-2. **Project** — `q ← S ⊙ |q|` pins the signs to the matrix. Accuracy drops to chance for one
-   step.
-3. **Locked** — fine-tune with the constraint on. The optimizer silences weights whose natural
-   sign disagrees with the matrix, and the network adapts around them.
+## What survives (and what breaks)
 
-The locked model is not a degraded copy of the free one. The locked phase recovers the
-projection loss and reaches a better number than the free checkpoint it started from.
+Because the image lives in the weight signs, any operation that preserves signs keeps the code readable. Operations that shuffle weights destroy it.
 
-## Results
+Running `quirknet robust` on the shipped model:
 
-| parameters | accuracy | sign error |
-|---:|---:|---:|
-| 2,455 | 95.34% | 0.0000 |
-| 2,987 | 96.14% | 0.0000 |
-| **3,663** | **97.20%** | **0.0000** |
-| 4,483 | 97.48% | 0.0000 |
-| 5,447 | 97.81% | 0.0000 |
-| 7,807 | 98.24% | 0.0000 |
-
-The shipped model is the 3,663-parameter row at the knee of the curve, seed-picked at 97.25%.
-The carrier is 1,369 of those parameters; the conv stack is 2,294.
-
-The carrier survives transformations that preserve signs:
-
-| transformation | accuracy | sign error | matches |
+| Transformation | MNIST accuracy | Sign error | Pattern matches |
 |---|---:|---:|---|
-| float32 | 97.25% | 0.0000 | yes |
+| float32 (original) | 97.25% | 0.0000 | yes |
 | float16 | 97.25% | 0.0000 | yes |
 | int8 symmetric | 97.12% | 0.0000 | yes |
-| 50% magnitude-sparsified carrier | 94.98% | 0.0000 | yes |
-| weights permuted | — | — | no (by design) |
+| Smallest 50% of carrier weights shrunk to ±0.001 | 94.98% | 0.0000 | yes |
+| Permuted weights | — | — | no |
 
-## Layout
+## Honest caveats
 
-```
-signs.txt           the 37×37 carrier input: rows of + and -
-Sources/QuirkNetCore/
-  SignMatrix.swift  load and check the +1/-1 carrier input
-  MNIST.swift       IDX loader, normalisation, seeded RNG
-  Model.swift       architecture, parameter specs, He init
-  Trainer.swift     MPSGraph training graph, sign lock, Adam, evaluation
-  Forward.swift     pure-Swift reference forward pass
-  Export.swift      base64 weight format
-Sources/quirknet/
-  main.swift        CLI: train, verify, robust, golden
-Tests/              sign-matrix parsing, base64 round-trip, model-matches-signs
-Web/                the demo, deployed to GitHub Pages as-is
-  index.html        page
-  app.js            drawing pad, preprocessing, result
-  model.js          the entire inference pass, in about 100 lines
-  network.js        the network diagram
-  viz.js            palettes, the QR close-up and the vote
-  model.json        the shipped model (written by `quirknet train`)
-  golden.json       16 test images with Swift's outputs (written by `quirknet golden`)
-  parity.mjs        Node check that JS and Swift agree
-Scripts/
-  fetch-mnist.sh    downloads MNIST into Data/ (git-ignored)
-```
+- **Visible payload, meant to be seen.** This project demonstrates that a working model can carry an exact binary image in its weights without losing accuracy. Anyone inspecting the weight matrix will spot the pattern right away, so treat this as a visual demo rather than covert steganography.
+- **Easy to strip if you try.** Permuting the rows or columns of the carrier layer (and matching the adjacent layers) produces an identical function while scrambling the image.
+- **Toy scale.** MNIST is forgiving. A 3,663-parameter CNN has enough slack in its other layers to work around fixed signs in one 37×37 matrix.
 
-## Reproduce
+## Run it yourself
 
-Requires macOS 14+ and Xcode.
+Training runs on Apple GPU hardware through Swift and `MetalPerformanceShadersGraph` (macOS 14+ and Xcode). There is no Python or PyTorch dependency.
 
 ```bash
+# 1. Download MNIST into Data/
 ./Scripts/fetch-mnist.sh
 
+# 2. Train the model and write Web/model.json
 swift run -c release quirknet train --signs signs.txt \
-  --free 12 --locked 30 --cosine --floor 0.02 --seed 4    # writes Web/model.json
+  --free 12 --locked 30 --cosine --floor 0.02 --seed 4
 
-swift run -c release quirknet verify     # accuracy and sign error of Web/model.json
-swift run -c release quirknet robust     # the transformation table above
-swift run -c release quirknet golden     # refreshes Web/golden.json
+# 3. Check accuracy, sign error, and quantization robustness
+swift run -c release quirknet verify
+swift run -c release quirknet robust
+
+# 4. Run unit tests and check Swift/JS inference parity
+swift run -c release quirknet golden
 swift test
 node Web/parity.mjs
 ```
 
-Everything runs on the M2 Pro GPU through MetalPerformanceShadersGraph. There is no Python,
-no PyTorch, and no model-conversion step.
+To hide your own image, replace `signs.txt` with any square grid of `+`/`-` (or `#`/`.`, `1`/`0`) and run `quirknet train --signs your-image.txt`.
 
-## The browser demo
+### Local browser demo
+
+The demo in `Web/` runs the full forward pass in ~140 lines of plain JavaScript (`Web/model.js`) with no ML framework.
 
 ```bash
 cd Web
@@ -119,40 +90,20 @@ python3 -m http.server 8765
 # open http://localhost:8765
 ```
 
-Live at **https://codetiger.github.io/QuirkNet/**.
+## Project layout
 
-Draw a digit, or press *Try a test image* for a real MNIST test image. The top row is the
-drawing pad and the answer. The second row, *How it decided*, draws the network as layers of
-nodes and redraws it on every stroke: the 28×28 input, the 8 edge maps, the 16 stroke maps,
-the 37 pooled features, the 37 carrier outputs and the 10 digits. Each node shows its output,
-and lines show each node's strongest inputs, amber for pushing up and violet for pushing
-down. The lines into the carrier are its weights times their feature, so they are the QR code
-at work.
-
-Below the network, the carrier appears twice. On the left are the plain weights, rendered as
-a **signed inferno heatmap**: negative weights run from dark purple to black, positive weights
-from orange to pale yellow, and the shade shows magnitude. That square is the scannable code, at 8 px per module.
-On the right is the same 37×37 grid at work on the drawing: row *j* is weighted by feature
-`g[j]`, each column sums to one carrier output, and columns that the ReLU switches off are
-dimmed. Because every `g[j]` is non-negative, each cell keeps its weight's sign; only its
-brightness follows the drawing. Hovering a digit shows which columns support it.
-
-A single continuous ramp does not survive binarisation: both jsQR and OpenCV fail. The palette
-is split at `0.35` / `0.85`, so the dark and bright bands never overlap in luminance. That
-split is what lets the colour come back while the QR still decodes at 8 px per module.
-
-The forward pass is hand-written JavaScript (`Web/model.js`), not ONNX or TensorFlow.js, so the
-article can point at the whole inference implementation. `trace()` returns every
-intermediate for the page; `infer()` is a thin wrapper over it. `node Web/parity.mjs` checks it
-against the Swift reference: max probability difference ~4e-7, 16/16 argmax agreement.
-
-## What this is, and isn't
-
-This is a **displayed payload**, not covert steganography. The code is meant to be seen; that is
-the demo. The interesting part is the cost: a random sign pattern removes about half of one
-layer's usable capacity, and the network pays for it with sparsity rather than accuracy.
-
-The code lives in the signs, which is why the heatmap can show magnitude as colour without
-losing it. Any sign-preserving transformation preserves the code; permuting the weights
-destroys it — which is exactly what you would want from a provenance mark, and exactly why the
-"watermark" framing needs care.
+```text
+signs.txt                  37×37 target sign grid (+ and -)
+Sources/QuirkNetCore/
+  SignMatrix.swift         Load and validate square sign grids
+  MNIST.swift              IDX loader, normalization, seeded RNG
+  Model.swift              Network architecture and He init
+  Trainer.swift            MPSGraph training loop, sign lock, Adam
+  Forward.swift            Pure-Swift reference forward pass
+  Export.swift             JSON + base64 weight serialization
+Sources/quirknet/
+  main.swift               CLI (train, verify, robust, golden)
+Tests/                     Sign parsing, serialization, and model checks
+Web/                       Static browser demo and JS inference engine
+Scripts/fetch-mnist.sh     Downloads MNIST into Data/
+```

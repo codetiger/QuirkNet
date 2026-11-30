@@ -3,6 +3,7 @@
 :root {
   --ink: #140b1f;
   --ink-raised: #1e132e;
+  --ink-panel: rgba(30, 19, 46, 0.55);
   --line: #3b2b50;
   --paper: #f7f1e6;
   --muted: #b2a5c3;
@@ -10,17 +11,22 @@
   --amber-deep: #f37819;
   --pale: #fcffa4;
   --violet: #b278ff;
+  --qr-size: 296px;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 * { box-sizing: border-box; }
 
-html { background: var(--ink); color-scheme: dark; }
+html {
+  background: var(--ink);
+  color-scheme: dark;
+  scroll-behavior: smooth;
+}
 
 body {
   margin: 0 auto;
-  max-width: 1160px;
-  padding: 56px 32px 64px;
+  max-width: 1140px;
+  padding: 28px 28px 56px;
   color: var(--paper);
   font-family: var(--sans);
   font-size: 16px;
@@ -37,21 +43,56 @@ body {
   white-space: nowrap;
 }
 
+.panel {
+  background: var(--ink-panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 24px;
+}
+
 /* ---------------------------------------------------------------- header */
 
-header { max-width: 700px; margin-bottom: 44px; }
+header { margin-bottom: 28px; }
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
 
 .brand {
-  margin: 0 0 16px;
+  margin: 0;
   font-weight: 700;
   font-size: 15px;
+  letter-spacing: 0.01em;
   color: var(--amber);
 }
 
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 14px;
+}
+
+.nav a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 4px 0;
+}
+
+.nav a:hover { color: var(--paper); }
+
 h1 {
-  margin: 0 0 16px;
-  font-size: clamp(30px, 4.6vw, 48px);
-  line-height: 1.08;
+  margin: 0 0 10px;
+  max-width: 24ch;
+  font-size: clamp(26px, 3.8vw, 42px);
+  line-height: 1.1;
   letter-spacing: -0.025em;
   font-weight: 700;
   text-wrap: balance;
@@ -59,9 +100,9 @@ h1 {
 
 .lede {
   margin: 0;
-  max-width: 60ch;
+  max-width: 64ch;
   color: var(--muted);
-  font-size: 17px;
+  font-size: 16px;
   text-wrap: pretty;
 }
 
@@ -72,7 +113,7 @@ button {
   font-size: 15px;
   font-weight: 600;
   min-height: 44px;
-  padding: 0 18px;
+  padding: 0 16px;
   border-radius: 10px;
   border: 1px solid var(--amber);
   background: var(--amber);
@@ -106,13 +147,18 @@ canvas.cells {
   image-rendering: pixelated;
 }
 
-/* ================================================================ row 1: the test */
+/* ================================================================ section 1: draw & predict */
 
 .try {
   display: grid;
-  grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
-  gap: 56px;
-  align-items: start;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 36px;
+  align-items: stretch;
+}
+
+.pad-col {
+  display: flex;
+  flex-direction: column;
 }
 
 .pad-wrap { position: relative; }
@@ -124,7 +170,7 @@ canvas.cells {
   aspect-ratio: 1;
   background: #000;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 14px;
   cursor: crosshair;
   touch-action: none;
 }
@@ -136,7 +182,7 @@ canvas.cells {
   place-items: center;
   margin: 0;
   color: #8a7f9c;
-  font-size: 18px;
+  font-size: 17px;
   pointer-events: none;
 }
 
@@ -150,21 +196,26 @@ canvas.cells {
 
 .pad-actions #sample { flex: 1; }
 
-.result { display: flex; flex-direction: column; min-height: 100%; }
+.result {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
 
 .verdict {
   margin: 0;
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 600;
   line-height: 1;
-  min-height: 150px;
+  min-height: 112px;
   display: flex;
   align-items: flex-end;
   gap: 0.2em;
 }
 
 .verdict .digit {
-  font-size: 168px;
+  font-size: 128px;
   line-height: 0.78;
   font-weight: 800;
   letter-spacing: -0.04em;
@@ -174,13 +225,13 @@ canvas.cells {
 
 .verdict .unsure { color: var(--muted); }
 
-.confidence { margin-top: 22px; }
+.confidence { margin-top: 16px; }
 .confidence[hidden] { display: none; }
 
 .meter {
-  height: 10px;
+  height: 9px;
   max-width: 420px;
-  background: var(--ink-raised);
+  background: var(--ink);
   border-radius: 99px;
   overflow: hidden;
 }
@@ -195,13 +246,13 @@ canvas.cells {
 
 .meter-fill.unsure { background: var(--muted); }
 
-.confidence p { margin: 8px 0 0; font-size: 15px; color: var(--paper); }
+.confidence p { margin: 8px 0 0; font-size: 14px; color: var(--paper); }
 
 .detail {
   margin: 6px 0 0;
-  min-height: 24px;
+  min-height: 22px;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .detail .right { color: var(--pale); }
@@ -210,31 +261,32 @@ canvas.cells {
 /* Ten columns, one per digit, filled from the bottom. */
 .bars {
   display: grid;
-  grid-template-columns: repeat(10, 1fr);
+  grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 8px;
-  margin-top: auto;
-  padding-top: 24px;
+  margin-top: 20px;
 }
 
 .bar {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  cursor: pointer;
 }
 
 .bar-pct {
-  min-height: 18px;
-  font-size: 13px;
+  min-height: 16px;
+  font-size: 12px;
   color: var(--muted);
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .bar-track {
   position: relative;
   width: 100%;
-  height: 170px;
-  background: var(--ink-raised);
+  height: 132px;
+  background: var(--ink);
   border-radius: 6px;
   overflow: hidden;
 }
@@ -251,7 +303,7 @@ canvas.cells {
 .bar.focus .bar-fill { background: var(--violet); }
 
 .bar-label {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -260,32 +312,189 @@ canvas.cells {
 .bar.top .bar-label,
 .bar.top .bar-pct { color: var(--paper); }
 
-/* ================================================================ row 2: how it decided */
+/* ================================================================ shared section headings */
 
-.how { margin-top: 96px; }
+.section { margin-top: 48px; }
 
-.how-head {
+.section-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 20px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  gap: 6px 20px;
+  margin-bottom: 18px;
 }
 
-.how-head h2 {
+.section-head h2 {
   margin: 0;
-  font-size: 28px;
+  font-size: 24px;
   letter-spacing: -0.015em;
 }
 
-.how-note { margin: 0; color: var(--muted); font-size: 15px; }
+.section-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
 
-/* The network diagram. Positions are set by network.js. */
+/* ================================================================ section 2: QR close-up & vote */
+
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(270px, 340px);
+  gap: 20px;
+  align-items: start;
+}
+
+.step { min-width: 0; }
+
+.step h3 {
+  margin: 0 0 14px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.step > p,
+.step figcaption {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.step figcaption strong { color: var(--paper); font-weight: 600; }
+
+/* The static QR weights next to the live contribution grid. */
+.qr-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px 28px;
+  align-items: start;
+  justify-content: space-around;
+}
+
+.qr-pair figure {
+  margin: 0;
+  width: var(--qr-size);
+  max-width: 100%;
+}
+
+.qr-pair figure.qr-live {
+  width: calc(var(--qr-size) + 16px);
+  max-width: 100%;
+}
+
+canvas.qr {
+  width: var(--qr-size);
+  height: var(--qr-size);
+  max-width: 100%;
+  aspect-ratio: 1;
+  border-radius: 6px;
+}
+
+.qr-live-grid {
+  display: grid;
+  grid-template-columns: 12px var(--qr-size);
+  grid-template-rows: var(--qr-size) 12px 12px;
+  gap: 4px;
+}
+
+.strip-v { width: 12px; height: var(--qr-size); border-radius: 2px; }
+.strip-h { width: var(--qr-size); height: 12px; border-radius: 2px; }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.swatch {
+  width: 28px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.swatch + span + .swatch { margin-left: 6px; }
+.swatch.neg { background: linear-gradient(90deg, #000004, #160b39, #42096a, #6a176e); }
+.swatch.pos { background: linear-gradient(90deg, #fca50a, #f6d746, #fcffa4); }
+.swatch.lower { background: linear-gradient(90deg, #1e132e, #b278ff); }
+.swatch.raise { background: linear-gradient(90deg, #1e132e, #fcb41e); }
+.swatch.act { background: linear-gradient(90deg, #1e132e, #be482a, #f68c14, #fcffbe); }
+
+/* The vote. */
+.vote { display: grid; gap: 4px; }
+
+.vote-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.vote-row.focus { background: var(--ink); }
+
+.vote-digit {
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vote-row.win .vote-digit { color: var(--amber); }
+
+.vote-track {
+  position: relative;
+  height: 14px;
+}
+
+.vote-zero {
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--line);
+}
+
+.vote-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-radius: 3px;
+}
+
+.vote-value {
+  font-size: 13px;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ================================================================ section 3: network diagram */
+
+.net-frame {
+  background: var(--ink-panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 18px 16px 12px;
+  overflow: hidden;
+}
+
 .net-scroll {
-  margin-top: 24px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .net {
@@ -349,7 +558,7 @@ canvas.cells {
 
 .node-pill.off { opacity: 0.4; }
 
-.node-digit { width: 34px; height: 34px; cursor: default; }
+.node-digit { width: 34px; height: 34px; cursor: pointer; }
 
 .node-digit .disc {
   display: grid;
@@ -380,148 +589,20 @@ canvas.cells {
 .node-digit.focus .disc { border-color: var(--violet); color: var(--violet); }
 
 .net-key {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px 24px;
-  margin-top: 16px;
+  margin-top: 12px;
   color: var(--muted);
   font-size: 14px;
 }
 
-.net-key p { margin: 0; max-width: 72ch; }
+.net-key p { margin: 0; max-width: 76ch; }
 .key-raise { color: var(--amber); font-weight: 600; }
 .key-lower { color: var(--violet); font-weight: 600; }
-.hint-scroll { display: none; }
 
-/* The QR close-up and the vote, side by side. */
-.steps {
-  list-style: none;
-  margin: 40px 0 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
-  gap: 40px 48px;
-}
-
-.step { min-width: 0; }
-
-.step h3 {
-  margin: 0 0 14px;
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.step > p,
-.step figcaption {
-  margin: 12px 0 0;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.5;
-  text-wrap: pretty;
-}
-
-.step figcaption strong { color: var(--paper); font-weight: 600; }
-
-/* Step 5: the plain weights next to the same grid at work. */
-.qr-pair {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 28px 32px;
-  align-items: start;
-}
-
-.qr-pair figure { margin: 0; max-width: 312px; }
-
-canvas.qr {
-  width: 296px;
-  height: 296px;
-  max-width: 100%;
-}
-
-.qr-live-grid {
-  display: grid;
-  grid-template-columns: 12px 296px;
-  grid-template-rows: 296px 12px 12px;
-  gap: 4px;
-}
-
-.strip-v { width: 12px; height: 296px; }
-.strip-h { width: 296px; height: 12px; }
-
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  margin-top: 10px;
+.hint-scroll {
+  display: none;
+  margin: 0;
   font-size: 13px;
-  color: var(--muted);
-}
-
-.swatch {
-  width: 32px;
-  height: 10px;
-  border-radius: 3px;
-}
-
-.swatch + span + .swatch { margin-left: 6px; }
-.swatch.neg { background: linear-gradient(90deg, #000004, #160b39, #42096a, #6a176e); }
-.swatch.pos { background: linear-gradient(90deg, #fca50a, #f6d746, #fcffa4); }
-.swatch.lower { background: linear-gradient(90deg, #1e132e, #b278ff); }
-.swatch.raise { background: linear-gradient(90deg, #1e132e, #fcb41e); }
-.swatch.act { background: linear-gradient(90deg, #1e132e, #be482a, #f68c14, #fcffbe); }
-
-/* Step 6. */
-.vote { display: grid; gap: 4px; }
-
-.vote-row {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 44px;
-  align-items: center;
-  gap: 10px;
-  padding: 3px 6px;
-  border-radius: 6px;
-  cursor: default;
-}
-
-.vote-row.focus { background: var(--ink-raised); }
-
-.vote-digit {
-  font-weight: 600;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.vote-row.win .vote-digit { color: var(--amber); }
-
-.vote-track {
-  position: relative;
-  height: 14px;
-}
-
-.vote-zero {
-  position: absolute;
-  left: 50%;
-  top: -2px;
-  bottom: -2px;
-  width: 1px;
-  background: var(--line);
-}
-
-.vote-fill {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 0;
-  border-radius: 3px;
-}
-
-.vote-value {
-  font-size: 13px;
-  text-align: right;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+  color: var(--amber);
 }
 
 /* ---------------------------------------------------------------- footer */
@@ -531,7 +612,7 @@ footer {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px 24px;
-  margin-top: 72px;
+  margin-top: 56px;
   padding-top: 20px;
   border-top: 1px solid var(--line);
   color: var(--muted);
@@ -540,34 +621,74 @@ footer {
 
 footer p { margin: 0; }
 
-/* ---------------------------------------------------------------- narrower screens */
+/* ---------------------------------------------------------------- tablet & narrow desktop */
 
-@media (max-width: 1000px) {
-  .try { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 36px; }
-  .verdict .digit { font-size: 136px; }
+@media (max-width: 1040px) {
   .steps { grid-template-columns: minmax(0, 1fr); }
-  .step-vote { max-width: 520px; }
+  .step-vote { max-width: 560px; width: 100%; }
 }
 
-@media (max-width: 940px) {
+@media (max-width: 960px) {
   .hint-scroll { display: block; }
 }
 
 @media (max-width: 820px) {
-  body { padding: 36px 20px 48px; }
-  header { margin-bottom: 32px; }
-  .try { grid-template-columns: minmax(0, 1fr); gap: 28px; }
-  .pad-col { max-width: 440px; }
-  .verdict { min-height: 0; }
-  .verdict .digit { font-size: 120px; }
-  .bar-track { height: 120px; }
-  .how { margin-top: 64px; }
+  body { padding: 20px 16px 40px; }
+  header { margin-bottom: 20px; }
+  .panel { padding: 16px; border-radius: 14px; }
+
+  .try {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .pad-col {
+    max-width: 300px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  .verdict {
+    min-height: 0;
+    font-size: 20px;
+    align-items: baseline;
+  }
+
+  .verdict .digit {
+    font-size: 72px;
+    line-height: 0.9;
+  }
+
+  .confidence { margin-top: 12px; }
+  .bars { gap: 5px; margin-top: 16px; }
+  .bar-track { height: 92px; }
+  .bar-label { font-size: 15px; }
+
+  .section { margin-top: 36px; }
+  .section-head h2 { font-size: 21px; }
+  .net-frame { padding: 14px 10px 8px; border-radius: 14px; }
 }
 
-@media (max-width: 560px) {
-  .bar-pct { font-size: 11px; }
+/* ---------------------------------------------------------------- small phones */
+
+@media (max-width: 480px) {
+  :root {
+    /* Fits 12px strip + 4px gap + QR canvas cleanly inside 16px page + 16px panel padding. */
+    --qr-size: min(296px, calc(100vw - 84px));
+  }
+
+  .topbar { margin-bottom: 14px; padding-bottom: 10px; }
+  .nav { gap: 4px 14px; font-size: 13px; }
+  .lede { font-size: 15px; }
+
+  .pad-col { max-width: 260px; }
+  .bars { gap: 4px; }
+  .bar-pct { font-size: 10px; }
+  .bar-track { height: 80px; }
+  .bar-label { font-size: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
   * { transition: none !important; }
 }
