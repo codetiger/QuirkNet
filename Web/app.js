@@ -1,55 +1,130 @@
-import { parseModel, infer, normalize, argmax, decodeFloats } from './model.js';
+import { parseModel, trace, normalize, decodeFloats } from './model.js';
+import { createSteps } from './viz.js';
+import { createNetwork } from './network.js';
 
 const PAD = 280;
 const GRID = 28;
 const TARGET = 20;
 const OFFSET = 4;
 
-const pad = document.getElementById('pad');
+const $ = (id) => document.getElementById(id);
+
+const pad = $('pad');
 const padCtx = pad.getContext('2d', { willReadFrequently: true });
-const weightsCanvas = document.getElementById('weights');
-const weightsCtx = weightsCanvas.getContext('2d');
-const barsEl = document.getElementById('bars');
-const topEl = document.getElementById('top');
-const captionEl = document.getElementById('caption');
-const statsEl = document.getElementById('stats');
-const truthEl = document.getElementById('truth');
+const barsEl = $('bars');
+const verdictEl = $('verdict');
+const detailEl = $('detail');
+const confidenceEl = $('confidence');
+const meterFillEl = $('meterFill');
+const confidenceTextEl = $('confidenceText');
+const padHintEl = $('padHint');
+const howNoteEl = $('howNote');
+const statsEl = $('stats');
+
+// Below this the answer is phrased as a guess rather than a reading.
+const SURE = 0.6;
 
 for (let d = 0; d < 10; d++) {
-  const row = document.createElement('div');
-  row.className = 'bar-row';
-  row.innerHTML =
-    `<span class="bar-label">${d}</span>` +
+  const bar = document.createElement('div');
+  bar.className = 'bar';
+  bar.dataset.digit = d;
+  bar.innerHTML =
+    `<span class="bar-pct"></span>` +
     `<div class="bar-track"><div class="bar-fill"></div></div>` +
-    `<span class="bar-value">0%</span>`;
-  barsEl.appendChild(row);
+    `<span class="bar-label">${d}</span>`;
+  barsEl.appendChild(bar);
 }
 
 let model = null;
 let golden = null;
+let steps = null;
+let network = null;
 let sampleIndex = 0;
+// The test image currently on the pad, or null once the user has drawn.
+let sample = null;
+// The latest forward pass, and the digit the user is pointing at (null: the winner).
+let current = null;
+let focus = null;
 
 function clearPad() {
   padCtx.fillStyle = '#000';
   padCtx.fillRect(0, 0, PAD, PAD);
-  truthEl.textContent = '';
+  sample = null;
+  padHintEl.hidden = false;
 }
 
-function setBars(probs) {
-  const rows = [...barsEl.children];
-  let best = 0;
-  for (let d = 0; d < 10; d++) {
-    if (probs[d] > probs[best]) best = d;
+// ---------------------------------------------------------------- result
+
+function showResult(t) {
+  const bars = [...barsEl.children];
+  if (!t) {
+    bars.forEach((bar) => {
+      bar.classList.remove('top', 'focus');
+      bar.querySelector('.bar-fill').style.height = '0%';
+      bar.querySelector('.bar-pct').textContent = '';
+    });
+    verdictEl.textContent = 'Waiting for a digit';
+    confidenceEl.hidden = true;
+    detailEl.textContent = 'Draw one on the black square, or try a test image.';
+    barsEl.setAttribute('aria-label', 'No prediction yet');
+    howNoteEl.textContent = 'Draw a digit to watch the network light up.';
+    return;
   }
-  for (let d = 0; d < 10; d++) {
-    const row = rows[d];
-    row.classList.toggle('top', d === best && probs[d] > 0.05);
-    row.querySelector('.bar-fill').style.width = `${(probs[d] * 100).toFixed(1)}%`;
-    row.querySelector('.bar-value').textContent = `${(probs[d] * 100).toFixed(0)}%`;
+
+  const probs = t.probs;
+  const order = [...probs.keys()].sort((a, b) => probs[b] - probs[a]);
+  const [best, second] = order;
+  bars.forEach((bar, d) => {
+    const p = probs[d];
+    bar.classList.toggle('top', d === best);
+    bar.classList.toggle('focus', d === focus && d !== best);
+    bar.querySelector('.bar-fill').style.height = `${(p * 100).toFixed(1)}%`;
+    bar.querySelector('.bar-pct').textContent = p >= 0.01 ? `${Math.round(p * 100)}%` : '';
+  });
+  barsEl.setAttribute(
+    'aria-label',
+    order.slice(0, 3).map((d) => `${d}: ${Math.round(probs[d] * 100)}%`).join(', '),
+  );
+
+  const pct = Math.round(probs[best] * 100);
+  const sure = probs[best] >= SURE;
+  verdictEl.innerHTML = sure
+    ? `It’s a <span class="digit">${best}</span>`
+    : `<span class="unsure">Maybe</span> <span class="digit">${best}</span>`;
+
+  confidenceEl.hidden = false;
+  meterFillEl.style.width = `${probs[best] * 100}%`;
+  meterFillEl.classList.toggle('unsure', !sure);
+  const runnerUp = Math.round(probs[second] * 100);
+  confidenceTextEl.textContent =
+    `${pct}% sure. Next best: ${second}` + (runnerUp >= 1 ? ` at ${runnerUp}%.` : ', under 1%.');
+
+  if (sample) {
+    const right = best === sample.label;
+    detailEl.innerHTML =
+      `A real test image labelled ${sample.label}. ` +
+      (right
+        ? `<span class="right">The model got it right.</span>`
+        : `<span class="wrong">The model got it wrong.</span>`);
+  } else {
+    detailEl.textContent = sure ? '' : 'Try drawing it larger, or more like a printed digit.';
   }
-  topEl.textContent = probs[best] > 0.05 ? String(best) : '—';
-  topEl.classList.toggle('hit', probs[best] > 0.05);
+  howNoteEl.textContent = 'Everything below is your drawing, updated as you draw.';
 }
+
+function render() {
+  showResult(current);
+  steps?.update(current, focus);
+  network?.update(current, focus);
+}
+
+function setFocus(d) {
+  if (focus === d) return;
+  focus = d;
+  if (current) render();
+}
+
+// ---------------------------------------------------------------- preprocessing
 
 function currentInput() {
   const { data } = padCtx.getImageData(0, 0, PAD, PAD);
@@ -118,6 +193,7 @@ function currentInput() {
   return normalize(pixels);
 }
 
+
 let predictQueued = false;
 function schedulePredict() {
   if (predictQueued) return;
@@ -131,11 +207,8 @@ function schedulePredict() {
 function predict() {
   if (!model) return;
   const input = currentInput();
-  if (!input) {
-    setBars(new Array(10).fill(0));
-    return;
-  }
-  setBars(infer(model, input));
+  current = input ? trace(model, input) : null;
+  render();
 }
 
 // ---------------------------------------------------------------- drawing
@@ -163,6 +236,10 @@ function stroke(a, b) {
 }
 
 pad.addEventListener('pointerdown', (event) => {
+  if (!model) return;
+  // Drawing over a test image would mix the two; start fresh instead.
+  if (sample) clearPad();
+  padHintEl.hidden = true;
   drawing = true;
   pad.setPointerCapture(event.pointerId);
   last = point(event);
@@ -190,153 +267,18 @@ pad.addEventListener('pointerleave', endStroke);
 
 document.getElementById('clear').addEventListener('click', () => {
   clearPad();
-  setBars(new Array(10).fill(0));
+  current = null;
+  render();
 });
 
-// ---------------------------------------------------------------- weights
-
-// An inferno-style signed heatmap. The sign chooses which half of the palette a
-// weight may use: negatives run from dark purple to black, positives from orange
-// to pale yellow. The two halves are separated on the luminance axis, which is
-// what keeps the code decodable. A single continuous ramp binarises to mush.
-const INFERNO = [
-  [0.00, [0, 0, 4]],
-  [0.10, [22, 11, 57]],
-  [0.20, [66, 10, 104]],
-  [0.30, [106, 23, 110]],
-  [0.40, [147, 38, 103]],
-  [0.50, [188, 55, 84]],
-  [0.60, [221, 81, 58]],
-  [0.70, [243, 120, 25]],
-  [0.80, [252, 165, 10]],
-  [0.90, [246, 215, 70]],
-  [1.00, [252, 255, 164]],
-];
-
-const NEGATIVE_ZERO = 0.35; // palette position at weight 0 (dark purple)
-const POSITIVE_ZERO = 0.85; // palette position at weight 0 (orange-yellow)
-
-function ramp(stops, t) {
-  const x = Math.max(0, Math.min(0.9999, t)) * (stops.length - 1);
-  const i = Math.floor(x);
-  const f = x - i;
-  const a = stops[i][1];
-  const b = stops[i + 1][1];
-  return [
-    Math.round(a[0] + (b[0] - a[0]) * f),
-    Math.round(a[1] + (b[1] - a[1]) * f),
-    Math.round(a[2] + (b[2] - a[2]) * f),
-  ];
-}
-
-function weightLayer(ctx, n, w) {
-  let max = 0;
-  for (let i = 0; i < n * n; i++) max = Math.max(max, Math.abs(w[i]));
-  const image = ctx.createImageData(n, n);
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const i = y * n + x;
-      const weight = w[i];
-      const t = max > 0 ? Math.min(1, Math.abs(weight) / max) : 0;
-      const position =
-        weight < 0
-          ? NEGATIVE_ZERO * (1 - t)
-          : POSITIVE_ZERO + (1 - POSITIVE_ZERO) * t;
-      const [r, g, b] = ramp(INFERNO, position);
-      image.data[i * 4] = r;
-      image.data[i * 4 + 1] = g;
-      image.data[i * 4 + 2] = b;
-      image.data[i * 4 + 3] = 255;
-    }
-  }
-  return image;
-}
-
-function renderWeights() {
-  if (!model) return;
-  const n = model.arch.carrier;
-  weightsCtx.putImageData(weightLayer(weightsCtx, n, model.w.carrier_w), 0, 0);
-}
-
-function updateCaption() {
-  const n = model.arch.carrier;
-  captionEl.innerHTML =
-    `Each pixel is one weight, painted as a signed inferno heatmap: negative weights run ` +
-    `from dark purple to black, positive weights from orange to pale yellow, and the shade ` +
-    `shows magnitude. ${n}×${n} = ${n * n} carrier weights.`;
-}
-
-document.getElementById('download').addEventListener('click', () => {
-  const n = model.arch.carrier;
-  const small = document.createElement('canvas');
-  small.width = n;
-  small.height = n;
-  const sctx = small.getContext('2d');
-  sctx.putImageData(weightLayer(sctx, n, model.w.carrier_w), 0, 0);
-
-  const scale = 12;
-  const big = document.createElement('canvas');
-  big.width = n * scale;
-  big.height = n * scale;
-  const bctx = big.getContext('2d');
-  bctx.imageSmoothingEnabled = false;
-  bctx.fillStyle = '#fff';
-  bctx.fillRect(0, 0, big.width, big.height);
-  bctx.drawImage(small, 0, 0, big.width, big.height);
-
-  big.toBlob((blob) => {
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = 'quirknet-carrier.png';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+// Point at a digit, in the result or the vote, to see where its support comes from.
+function hoverDigits(container, selector) {
+  container.addEventListener('pointerover', (event) => {
+    const el = event.target.closest(selector);
+    if (el) setFocus(Number(el.dataset.digit));
   });
-});
-
-// ---------------------------------------------------------------- scan mode
-
-const overlay = document.getElementById('overlay');
-const scanCanvas = document.getElementById('scanCanvas');
-const scanCtx = scanCanvas.getContext('2d');
-
-function layoutScan() {
-  if (!model) return;
-  const n = model.arch.carrier;
-  scanCanvas.width = n;
-  scanCanvas.height = n;
-  scanCtx.putImageData(weightLayer(scanCtx, n, model.w.carrier_w), 0, 0);
-  // Integer pixels per module, so the code never lands on half pixels.
-  const viewport = window.visualViewport;
-  const vw = viewport ? viewport.width : document.documentElement.clientWidth;
-  const vh = viewport ? viewport.height : document.documentElement.clientHeight;
-  const max = Math.min(vw, vh) * 0.78;
-  const scale = Math.max(3, Math.floor(max / n));
-  scanCanvas.style.width = `${scale * n}px`;
-  scanCanvas.style.height = `${scale * n}px`;
+  container.addEventListener('pointerleave', () => setFocus(null));
 }
-
-function openScan() {
-  if (!model) return;
-  overlay.hidden = false;
-  layoutScan();
-  requestAnimationFrame(layoutScan);
-}
-
-function closeScan() {
-  overlay.hidden = true;
-}
-
-document.getElementById('scan').addEventListener('click', openScan);
-document.getElementById('closeScan').addEventListener('click', closeScan);
-overlay.addEventListener('click', (event) => {
-  if (event.target === overlay) closeScan();
-});
-window.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') closeScan();
-});
-window.addEventListener('resize', () => {
-  if (!overlay.hidden) layoutScan();
-});
 
 // ---------------------------------------------------------------- samples
 
@@ -359,14 +301,17 @@ function drawSample(pixels) {
   padCtx.putImageData(image, 0, 0);
 }
 
-document.getElementById('sample').addEventListener('click', () => {
+function showSample() {
   if (!golden) return;
-  const sample = golden.samples[sampleIndex % golden.samples.length];
+  const next = golden.samples[sampleIndex % golden.samples.length];
   sampleIndex++;
-  drawSample(decodeFloats(sample.image));
+  drawSample(decodeFloats(next.image));
+  sample = next;
+  padHintEl.hidden = true;
   predict();
-  truthEl.textContent = `Test-set sample, true label ${sample.label}.`;
-});
+}
+
+$('sample').addEventListener('click', showSample);
 
 // ---------------------------------------------------------------- boot
 
@@ -378,26 +323,31 @@ async function boot() {
   model = parseModel(modelData);
   golden = goldenData;
 
-  const carrier = model.arch.carrier;
   statsEl.textContent =
-    `${model.params.toLocaleString()} parameters · ` +
-    `${(model.accuracy * 100).toFixed(1)}% MNIST · ` +
-    `${carrier}×${carrier} carrier`;
+    `${model.params.toLocaleString()} parameters, ` +
+    `${(model.accuracy * 100).toFixed(1)}% accurate on MNIST. ` +
+    `Runs entirely in your browser.`;
 
-  weightsCanvas.width = model.arch.carrier;
-  weightsCanvas.height = model.arch.carrier;
+  network = createNetwork(model, $('net'));
+  steps = createSteps(model, {
+    qr: $('vQR'),
+    g: $('vG'),
+    contrib: $('vContrib'),
+    z: $('vZ'),
+    support: $('vSupport'),
+    supportDigit: $('supportDigit'),
+    vote: $('vVote'),
+  });
+  hoverDigits(barsEl, '.bar');
+  hoverDigits($('vVote'), '.vote-row');
+  hoverDigits($('net'), '.node-digit');
 
-  renderWeights();
-  updateCaption();
-
-  drawSample(decodeFloats(golden.samples[0].image));
-  predict();
-  truthEl.textContent = `Test-set sample, true label ${golden.samples[0].label}.`;
-
-  if (new URLSearchParams(location.search).get('scan') === '1') openScan();
+  clearPad();
+  render();
 }
 
 boot().catch((error) => {
   console.error(error);
-  captionEl.textContent = `Could not load the model: ${error.message}`;
+  verdictEl.textContent = 'The model didn’t load';
+  detailEl.textContent = `${error.message}. Reload the page to try again.`;
 });

@@ -78,8 +78,10 @@ Sources/quirknet/
   main.swift        CLI: train, verify, robust, parity, golden
 Web/
   index.html        draw-a-digit demo
-  model.js          the entire inference pass, in ~80 lines
-  app.js            canvas, preprocessing, weight viewer
+  model.js          the entire inference pass, in about 100 lines
+  app.js            drawing pad, preprocessing, result
+  network.js        the network diagram
+  viz.js            palettes, the QR close-up and the vote
   parity.mjs        Node check that JS and Swift agree
 Tests/              sign-matrix round-trip, model-matches-signs
 Model/              quirknet.json, sweep.csv
@@ -113,20 +115,31 @@ python3 -m http.server 8765
 # open http://localhost:8765
 ```
 
-Draw a digit, or press *Sample* for a real test image. The right panel is the carrier matrix,
-rendered as a **signed inferno heatmap**: negative weights run from dark purple to black,
-positive weights from orange to pale yellow, and the shade shows magnitude. One matrix, one
-image — the code and the weight distribution in the same pixels.
+Live at **https://codetiger.github.io/QuirkNet/**.
+
+Draw a digit, or press *Try a test image* for a real MNIST test image. The top row is the
+drawing pad and the answer. The second row, *How it decided*, draws the network as layers of
+nodes and redraws it on every stroke: the 28×28 input, the 8 edge maps, the 16 stroke maps,
+the 37 pooled features, the 37 carrier outputs and the 10 digits. Each node shows its output,
+and lines show each node's strongest inputs, amber for pushing up and violet for pushing
+down. The lines into the carrier are its weights times their feature, so they are the QR code
+at work.
+
+Below the network, the carrier appears twice. On the left are the plain weights, rendered as
+a **signed inferno heatmap**: negative weights run from dark purple to black, positive weights
+from orange to pale yellow, and the shade shows magnitude. That square is the scannable code, at 8 px per module.
+On the right is the same 37×37 grid at work on the drawing: row *j* is weighted by feature
+`g[j]`, each column sums to one carrier output, and columns that the ReLU switches off are
+dimmed. Because every `g[j]` is non-negative, each cell keeps its weight's sign; only its
+brightness follows the drawing. Hovering a digit shows which columns support it.
 
 A single continuous ramp does not survive binarisation: both jsQR and OpenCV fail. The palette
 is split at `0.35` / `0.85`, so the dark and bright bands never overlap in luminance. That
 split is what lets the colour come back while the QR still decodes at 8 px per module.
 
-Press **Scan** for a full-screen, integer-scaled version on white. The inline 296 px canvas is
-fine on a monitor, but a phone camera prefers the big one.
-
 The forward pass is hand-written JavaScript (`Web/model.js`), not ONNX or TensorFlow.js, so the
-article can point at the whole inference implementation. `node Web/parity.mjs` checks it
+article can point at the whole inference implementation. `trace()` returns every
+intermediate for the page; `infer()` is a thin wrapper over it. `node Web/parity.mjs` checks it
 against the Swift reference: max probability difference ~4e-7, 16/16 argmax agreement.
 
 ## What this is, and isn't

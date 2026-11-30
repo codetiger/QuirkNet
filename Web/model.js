@@ -1,4 +1,4 @@
-// QuirkNet inference — the whole forward pass, in ~80 lines.
+// QuirkNet inference — the whole forward pass, in about 100 lines.
 // Mirrors Sources/QuirkNetCore/Forward.swift exactly.
 
 export const MNIST_MEAN = 0.1307;
@@ -81,26 +81,30 @@ function softmax(values) {
   return exps.map((v) => v / sum);
 }
 
-/** image: Float32Array(784), normalized. Returns probabilities (10). */
-export function infer(model, image) {
+/**
+ * image: Float32Array(784), normalized. Runs the forward pass and keeps every
+ * intermediate, so the page can show how the answer was reached.
+ */
+export function trace(model, image) {
   const { arch, w } = model;
 
-  let h = conv(image, 1, arch.c1, 28, 3, 1, w.conv1_w, w.conv1_b);
-  h = maxPool(h.data, h.channels, h.side);
+  const conv1 = conv(image, 1, arch.c1, 28, 3, 1, w.conv1_w, w.conv1_b);
+  const pool1 = maxPool(conv1.data, conv1.channels, conv1.side);
 
-  let c = conv(h.data, arch.c1, arch.c2, h.side, 3, 1, w.conv2_w, w.conv2_b);
-  h = maxPool(c.data, c.channels, c.side);
+  const conv2 = conv(pool1.data, arch.c1, arch.c2, pool1.side, 3, 1, w.conv2_w, w.conv2_b);
+  const pool2 = maxPool(conv2.data, conv2.channels, conv2.side);
 
-  c = conv(h.data, arch.c2, arch.c3, h.side, 1, 0, w.conv3_w, w.conv3_b);
+  const conv3 = conv(pool2.data, arch.c2, arch.c3, pool2.side, 1, 0, w.conv3_w, w.conv3_b);
 
   const g = new Float32Array(arch.c3);
   for (let ch = 0; ch < arch.c3; ch++) {
     let sum = 0;
-    for (let i = 0; i < 49; i++) sum += c.data[ch * 49 + i];
+    for (let i = 0; i < 49; i++) sum += conv3.data[ch * 49 + i];
     g[ch] = sum / 49;
   }
 
   // The carrier layer. Its signs are the code; its magnitudes are the model.
+  // Row j of the matrix multiplies feature g[j]; column i produces z[i].
   const z = new Float32Array(arch.carrier);
   for (let i = 0; i < arch.carrier; i++) {
     let sum = w.carrier_b[i];
@@ -114,7 +118,13 @@ export function infer(model, image) {
     for (let i = 0; i < arch.carrier; i++) sum += z[i] * w.head_w[i * arch.classes + o];
     logits[o] = sum;
   }
-  return softmax(logits);
+
+  return { image, conv1, pool1, conv2, pool2, conv3, g, z, logits, probs: softmax(logits) };
+}
+
+/** image: Float32Array(784), normalized. Returns probabilities (10). */
+export function infer(model, image) {
+  return trace(model, image).probs;
 }
 
 export function argmax(values) {

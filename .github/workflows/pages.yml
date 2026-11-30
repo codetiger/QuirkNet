@@ -45,7 +45,8 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site
-          cp Web/index.html Web/style.css Web/app.js Web/model.js Web/model.json Web/golden.json _site/
+          # Everything the page loads; parity.mjs is a Node check and stays out.
+          cp Web/*.html Web/*.css Web/*.js Web/*.json _site/
 
       - uses: actions/configure-pages@v6
         if: github.event_name != 'pull_request'

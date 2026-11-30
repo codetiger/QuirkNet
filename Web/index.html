@@ -3,65 +3,127 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QuirkNet — a CNN whose weights are a QR code</title>
+  <title>QuirkNet: a digit classifier whose weights are a QR code</title>
+  <meta name="description" content="Draw a digit and watch a 3,663-parameter neural network read it, step by step. One of its weight matrices is a scannable QR code.">
+  <meta name="theme-color" content="#140b1f">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
-    <div class="brand">QuirkNet</div>
-    <h1>A 3,663-parameter CNN whose weights are a QR code.</h1>
-    <p class="sub">
-      Draw a digit. The model classifies it. One of its weight matrices is
-      <em>literally</em> the code in the right-hand panel — every pixel is a trained weight.
+    <p class="brand">QuirkNet</p>
+    <h1>A digit classifier whose weights are&nbsp;a&nbsp;QR&nbsp;code.</h1>
+    <p class="lede">
+      Draw a number from 0 to 9. The model reads it, and below you can watch every step of
+      how it decided, including the layer whose weights form a QR code you can scan.
     </p>
   </header>
 
   <main>
-    <section class="card">
-      <div class="card-head">
-        <h2>Draw</h2>
-        <div class="actions">
-          <button id="sample" class="ghost">Sample</button>
-          <button id="clear" class="ghost">Clear</button>
+    <!-- Row 1: the test itself. -->
+    <section class="try" aria-labelledby="try-title">
+      <h2 id="try-title" class="visually-hidden">Draw a digit</h2>
+
+      <div class="pad-col">
+        <div class="pad-wrap">
+          <canvas id="pad" width="280" height="280"
+                  aria-label="Drawing area. Draw a digit from 0 to 9."></canvas>
+          <p id="padHint" class="pad-hint" hidden>Draw a digit here</p>
+        </div>
+        <div class="pad-actions">
+          <button id="sample" type="button">Try a test image</button>
+          <button id="clear" type="button" class="quiet">Clear</button>
         </div>
       </div>
-      <canvas id="pad" width="280" height="280"></canvas>
-      <p class="hint">White on black, filling most of the square.</p>
+
+      <div class="result" aria-live="polite">
+        <p class="verdict" id="verdict">Loading the model…</p>
+
+        <div class="confidence" id="confidence" hidden>
+          <div class="meter"><div class="meter-fill" id="meterFill"></div></div>
+          <p id="confidenceText"></p>
+        </div>
+
+        <p id="detail" class="detail"></p>
+
+        <div id="bars" class="bars" role="img" aria-label="Probability for each digit"></div>
+      </div>
     </section>
 
-    <section class="card">
-      <div class="card-head">
-        <h2>Prediction</h2>
-        <span id="top" class="badge">—</span>
+    <!-- Row 2: every layer, live. -->
+    <section class="how" aria-labelledby="how-title">
+      <div class="how-head">
+        <h2 id="how-title">How it decided</h2>
+        <p id="howNote" class="how-note">Draw a digit to watch the network light up.</p>
       </div>
-      <div id="bars" class="bars"></div>
-      <p class="hint" id="truth"></p>
-    </section>
 
-    <section class="card">
-      <div class="card-head">
-        <h2>The weights</h2>
+      <div class="net-scroll">
+        <div id="net" class="net" role="img"
+             aria-label="The network as layers of nodes, each showing its output for this drawing"></div>
       </div>
-      <canvas id="weights" width="37" height="37"></canvas>
-      <p class="caption" id="caption"></p>
-      <div class="qr-actions">
-        <button id="scan">Scan</button>
-        <button id="download" class="ghost">Download</button>
+      <div class="net-key">
+        <p>Each node shows its output for your drawing. Lines show how strongly one node
+          pushed the next <span class="key-raise">up</span> or
+          <span class="key-lower">down</span>; only each node's strongest inputs are drawn.
+          Lines into the QR layer are the QR code's own weights times their feature.</p>
+        <p class="hint-scroll">Scroll sideways to see the whole network.</p>
       </div>
+
+      <ol class="steps">
+        <li class="step step-qr">
+          <h3>The QR layer, up close</h3>
+          <div class="qr-pair">
+            <figure>
+              <canvas id="vQR" width="37" height="37" class="cells qr"
+                      aria-label="The 37 by 37 carrier weights, which form a scannable QR code"></canvas>
+              <figcaption>Its weights. Scan this with your phone.</figcaption>
+              <div class="legend" aria-hidden="true">
+                <span class="swatch neg"></span><span>Negative</span>
+                <span class="swatch pos"></span><span>Positive</span>
+              </div>
+            </figure>
+            <figure class="qr-live">
+              <div class="qr-live-grid">
+                <canvas id="vG" width="1" height="37" class="cells strip-v"
+                        aria-label="The 37 features, one per row"></canvas>
+                <canvas id="vContrib" width="37" height="37" class="cells qr"
+                        aria-label="How much each weight contributed for this drawing"></canvas>
+                <span></span>
+                <canvas id="vZ" width="37" height="1" class="cells strip-h"
+                        aria-label="Output of each column"></canvas>
+                <span></span>
+                <canvas id="vSupport" width="37" height="1" class="cells strip-h"
+                        aria-label="Support of each column for the highlighted digit"></canvas>
+              </div>
+              <figcaption>
+                The same grid on your drawing: each row is weighted by its feature (left
+                strip), and each column adds up to one output (strip below). Dimmed columns
+                came out negative and switch off. The last strip shows which columns back
+                <strong id="supportDigit">the winning digit</strong>.
+              </figcaption>
+              <div class="legend" aria-hidden="true">
+                <span class="swatch lower"></span><span>Lowers</span>
+                <span class="swatch raise"></span><span>Raises</span>
+                <span class="swatch act"></span><span>Activity</span>
+              </div>
+            </figure>
+          </div>
+        </li>
+
+        <li class="step step-vote">
+          <h3>The vote</h3>
+          <div id="vVote" class="vote"></div>
+          <p>Each digit adds up support from the 37 QR layer outputs. The highest score wins, and
+            the scores become the percentages above. Hover a digit, here or in the network,
+            to see where its support comes from.</p>
+        </li>
+      </ol>
     </section>
   </main>
 
   <footer>
-    <span id="stats"></span>
+    <p id="stats"></p>
+    <p><a href="https://github.com/codetiger/QuirkNet">Source and training code on GitHub</a></p>
   </footer>
-
-  <div id="overlay" class="overlay" hidden>
-    <button id="closeScan" class="overlay-close" aria-label="Close">Close</button>
-    <div class="overlay-inner">
-      <canvas id="scanCanvas" width="37" height="37"></canvas>
-      <p>Point your phone camera at the code.</p>
-    </div>
-  </div>
 
   <script type="module" src="app.js"></script>
 </body>
