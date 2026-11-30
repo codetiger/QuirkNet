@@ -1,0 +1,70 @@
+name: Deploy demo to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Web/**"
+      - "Model/quirknet.json"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "Web/**"
+      - "Model/quirknet.json"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  # Let an in-flight production deploy finish; superseded PR checks can be dropped.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Check Web/model.json matches the shipped model
+        run: |
+          if ! cmp -s Web/model.json Model/quirknet.json; then
+            echo "::error file=Web/model.json::Web/model.json differs from Model/quirknet.json — copy the trained model into Web/ before deploying."
+            exit 1
+          fi
+
+      - name: JS / Swift parity
+        run: node Web/parity.mjs
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp Web/index.html Web/style.css Web/app.js Web/model.js Web/model.json Web/golden.json _site/
+
+      - uses: actions/configure-pages@v6
+        if: github.event_name != 'pull_request'
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: _site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
