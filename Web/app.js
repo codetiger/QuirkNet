@@ -1,4 +1,4 @@
-import { parseModel, trace, normalize, decodeFloats } from './model.js';
+import { parseModel, trace, normalize, denormalize, decodeFloats } from './model.js';
 import { createSteps } from './viz.js';
 import { createNetwork } from './network.js';
 
@@ -289,7 +289,7 @@ function drawSample(pixels) {
     for (let x = 0; x < PAD; x++) {
       const sx = Math.floor(x / scale);
       const sy = Math.floor(y / scale);
-      const raw = pixels[sy * GRID + sx] * 0.3081 + 0.1307;
+      const raw = denormalize(pixels[sy * GRID + sx]);
       const v = Math.max(0, Math.min(1, raw)) * 255;
       const i = (y * PAD + x) * 4;
       image.data[i] = v;

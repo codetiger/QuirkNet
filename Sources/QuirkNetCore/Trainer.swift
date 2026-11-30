@@ -2,7 +2,7 @@ import Foundation
 import Metal
 import MetalPerformanceShadersGraph
 
-public enum StegoNetError: Error, CustomStringConvertible {
+public enum TrainerError: Error, CustomStringConvertible {
     case noMetalDevice
     case badShape(String)
 
@@ -18,7 +18,7 @@ public enum StegoNetError: Error, CustomStringConvertible {
 ///
 /// The carrier layer is parameterised as `W = (1 - alpha) * q + alpha * S * sqrt(q^2 + eps)`.
 /// With `alpha = 1` the sign of every weight equals the input sign exactly, by construction.
-public final class StegoNet {
+public final class Trainer {
     public let arch: Arch
     public let batch: Int
     public let signs: [Float]          // carrier*carrier, +1 / -1
@@ -47,7 +47,6 @@ public final class StegoNet {
     public var beta1: Float = 0.9
     public var beta2: Float = 0.999
     public var epsilon: Float = 1e-8
-    public var weightDecay: Float = 0
     public var clipGradientNorm: Float = 5.0
     private var step = 0
 
@@ -65,16 +64,16 @@ public final class StegoNet {
     }
 
     public init(arch: Arch, carrier: SignMatrix, batch: Int = 64, seed: UInt64 = 1, carrierFloor: Float = 1e-3) throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { throw StegoNetError.noMetalDevice }
+        guard let device = MTLCreateSystemDefaultDevice() else { throw TrainerError.noMetalDevice }
         self.device = device
         self.arch = arch
         self.batch = batch
         self.signs = carrier.signs
         self.carrierFloor = carrierFloor
-        guard let queue = device.makeCommandQueue() else { throw StegoNetError.noMetalDevice }
+        guard let queue = device.makeCommandQueue() else { throw TrainerError.noMetalDevice }
         self.commandQueue = queue
         guard self.signs.count == arch.carrier * arch.carrier else {
-            throw StegoNetError.badShape("carrier_w")
+            throw TrainerError.badShape("carrier_w")
         }
 
         xBuffer = device.makeBuffer(length: batch * 784 * 4, options: .storageModeShared)!
@@ -334,8 +333,7 @@ public final class StegoNet {
         for name in paramOrder {
             var p = params[name]!
             for i in 0..<p.count {
-                var g = p.grad[i] * clipScale
-                if weightDecay > 0 { g += weightDecay * p.value[i] }
+                let g = p.grad[i] * clipScale
                 p.m[i] = beta1 * p.m[i] + (1 - beta1) * g
                 p.v[i] = beta2 * p.v[i] + (1 - beta2) * g * g
                 let mh = p.m[i] / bc1
@@ -346,7 +344,7 @@ public final class StegoNet {
         }
     }
 
-    public func resetAdam(for names: [String]) {
+    private func resetAdam(for names: [String]) {
         for name in names {
             params[name]!.m = [Float](repeating: 0, count: params[name]!.count)
             params[name]!.v = [Float](repeating: 0, count: params[name]!.count)
@@ -370,22 +368,6 @@ public final class StegoNet {
     public func effectiveCarrierWeights() -> [Float] {
         let raw = params["carrier_w"]!.value
         return zip(signs, raw).map { sign, q in sign * (q * q + carrierFloor * carrierFloor).squareRoot() }
-    }
-
-    /// Raw parameters, without the sign-lock transform.
-    public func rawWeights() -> Weights {
-        var arrays: [String: [Float]] = [:]
-        for name in paramOrder { arrays[name] = params[name]!.value }
-        return Weights(arrays: arrays)
-    }
-
-    /// Restores parameters (for example a best-validation checkpoint).
-    public func load(_ weights: Weights) {
-        for name in paramOrder {
-            guard let values = weights.arrays[name], values.count == params[name]!.count else { continue }
-            params[name]!.value = values
-        }
-        resetAdam(for: paramOrder)
     }
 
     public func currentWeights() -> Weights {

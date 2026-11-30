@@ -25,6 +25,11 @@ export function normalize(pixels) {
   return out;
 }
 
+/** The inverse of normalize, for display. */
+export function denormalize(value) {
+  return value * MNIST_STD + MNIST_MEAN;
+}
+
 function conv(input, inCh, outCh, side, k, pad, weight, bias) {
   const os = side + 2 * pad - k + 1;
   const out = new Float32Array(outCh * os * os);

@@ -6,7 +6,6 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "quirknet", targets: ["quirknet"]),
-        .library(name: "QuirkNetCore", targets: ["QuirkNetCore"]),
     ],
     targets: [
         .target(name: "QuirkNetCore"),

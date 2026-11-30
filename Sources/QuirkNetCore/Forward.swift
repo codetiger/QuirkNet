@@ -102,7 +102,7 @@ public struct CPUForward {
     }
 
     public func probabilities(_ image: [Float]) -> [Float] {
-        softmax(logits(image))
+        Self.softmax(logits(image))
     }
 
     public func predict(_ image: [Float]) -> Int {
@@ -118,8 +118,6 @@ public struct CPUForward {
         let s = exps.reduce(0, +)
         return exps.map { $0 / s }
     }
-
-    public func softmax(_ values: [Float]) -> [Float] { Self.softmax(values) }
 }
 
 public enum Evaluation {

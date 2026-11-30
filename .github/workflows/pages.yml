@@ -5,12 +5,10 @@ on:
     branches: [main]
     paths:
       - "Web/**"
-      - "Model/quirknet.json"
       - ".github/workflows/pages.yml"
   pull_request:
     paths:
       - "Web/**"
-      - "Model/quirknet.json"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -31,13 +29,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-
-      - name: Check Web/model.json matches the shipped model
-        run: |
-          if ! cmp -s Web/model.json Model/quirknet.json; then
-            echo "::error file=Web/model.json::Web/model.json differs from Model/quirknet.json — copy the trained model into Web/ before deploying."
-            exit 1
-          fi
 
       - name: JS / Swift parity
         run: node Web/parity.mjs

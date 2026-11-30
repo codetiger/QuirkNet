@@ -45,16 +45,6 @@ public struct SignMatrix: Sendable, Equatable {
         try SignMatrix(text: String(contentsOfFile: path, encoding: .utf8))
     }
 
-    public var text: String {
-        (0..<size).map { y in
-            String((0..<size).map { x in signs[y * size + x] < 0 ? "-" : "+" })
-        }.joined(separator: "\n") + "\n"
-    }
-
-    public func save(to path: String) throws {
-        try text.write(toFile: path, atomically: true, encoding: .utf8)
-    }
-
     public var darkCount: Int { signs.filter { $0 < 0 }.count }
 
     /// Fraction of carrier weights whose sign disagrees with this matrix.

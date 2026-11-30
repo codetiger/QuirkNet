@@ -161,5 +161,5 @@ export function createSteps(model, els) {
     });
   }
 
-  return { update, voteRows };
+  return { update };
 }

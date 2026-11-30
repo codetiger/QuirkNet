@@ -5,6 +5,7 @@
 // Nodes are HTML laid over a canvas that draws the connections.
 
 import { paint, activityColor, maxAbs, robustMax, CSS } from './viz.js';
+import { denormalize } from './model.js';
 
 const HEAD = 52; // room for the column titles
 const ROW = 16; // vertical pitch of the 37-unit columns
@@ -251,7 +252,7 @@ export function createNetwork(model, root) {
       return;
     }
 
-    paint(inputCanvas, t.image.map((v) => v * 0.3081 + 0.1307), 28, 28, activityColor, 1);
+    paint(inputCanvas, t.image.map(denormalize), 28, 28, activityColor, 1);
 
     const c1 = t.conv1;
     const c1max = maxAbs(c1.data);

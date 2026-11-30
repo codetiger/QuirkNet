@@ -10,11 +10,10 @@ func usage() {
     usage:
       quirknet train  [--signs signs.txt] [--free 12] [--locked 30] [--lr 0.002]
                       [--seed 4] [--c1 8] [--c2 16] [--floor 0.02] [--cosine]
-                      [--val 0] [--out Model/quirknet.json]
-      quirknet verify --model Model/quirknet.json [--signs signs.txt] [--limit 10000]
-      quirknet robust --model Model/quirknet.json [--signs signs.txt]
-      quirknet golden [--model Model/quirknet.json] [--out Web/golden.json]
-      quirknet parity [--model Model/quirknet.json] [--signs signs.txt]
+                      [--out Web/model.json]
+      quirknet verify [--model Web/model.json] [--signs signs.txt] [--limit 10000]
+      quirknet robust [--model Web/model.json] [--signs signs.txt]
+      quirknet golden [--model Web/model.json] [--out Web/golden.json]
     """)
 }
 
@@ -63,6 +62,12 @@ func loadSigns(_ path: String) throws -> SignMatrix {
     try SignMatrix.load(path: path)
 }
 
+func loadTestSet() throws -> MNIST {
+    try MNIST.load(imagesPath: "Data/t10k-images-idx3-ubyte", labelsPath: "Data/t10k-labels-idx1-ubyte")
+}
+
+let defaultModel = "Web/model.json"
+
 // MARK: - Commands
 
 switch command {
@@ -72,9 +77,7 @@ case "train":
     let seed = flags.int("seed", 4)
     let freeEpochs = flags.int("free", 12)
     let lockedEpochs = flags.int("locked", 30)
-    let limit = flags.values["limit"].flatMap(Int.init)
-    let augment = flags.flag("augment")
-    let outPath = flags.string("out", "Model/quirknet.json")
+    let outPath = flags.string("out", defaultModel)
 
     let carrier: SignMatrix
     do { carrier = try loadSigns(signsPath) } catch { fail("signs: \(error)") }
@@ -90,37 +93,22 @@ case "train":
     print("QuirkNet — \(carrier.size)x\(carrier.size) carrier, \(carrier.darkCount) negative signs")
     print("arch: c1=\(arch.c1) c2=\(arch.c2) c3=\(arch.c3) carrier=\(arch.carrier)  params=\(arch.totalParams)")
 
-    let fullTrain: MNIST
+    let trainData: MNIST
     let testData: MNIST
     do {
-        fullTrain = try MNIST.load(
+        trainData = try MNIST.load(
             imagesPath: "Data/train-images-idx3-ubyte",
             labelsPath: "Data/train-labels-idx1-ubyte"
         )
-        testData = try MNIST.load(
-            imagesPath: "Data/t10k-images-idx3-ubyte",
-            labelsPath: "Data/t10k-labels-idx1-ubyte"
-        )
+        testData = try loadTestSet()
     } catch {
-        fail("mnist: \(error)")
+        fail("mnist: \(error) (run ./Scripts/fetch-mnist.sh)")
     }
 
-    let valCount = min(flags.int("val", 0), fullTrain.count / 4)
-    let trainCount = fullTrain.count - valCount
-    let trainData = MNIST(
-        images: Array(fullTrain.images.prefix(trainCount * 784)),
-        labels: Array(fullTrain.labels.prefix(trainCount))
-    )
-    let valData = MNIST(
-        images: Array(fullTrain.images.suffix(valCount * 784)),
-        labels: Array(fullTrain.labels.suffix(valCount))
-    )
-    print("split: \(trainCount) train / \(valCount) val")
-
     let floor = Float(flags.double("floor", 0.02))
-    let net: StegoNet
+    let net: Trainer
     do {
-        net = try StegoNet(arch: arch, carrier: carrier, batch: 64,
+        net = try Trainer(arch: arch, carrier: carrier, batch: 64,
                            seed: UInt64(seed), carrierFloor: floor)
     } catch { fail("model: \(error)") }
 
@@ -132,7 +120,6 @@ case "train":
 
     func epoch(_ alpha: Float, _ label: String) {
         var order = Array(0..<trainData.count)
-        if let limit { order = Array(order.prefix(limit)) }
         order.shuffle(using: &rng)
 
         let start = Date()
@@ -148,24 +135,6 @@ case "train":
                 for c in 0..<arch.classes { y[b * arch.classes + c] = 0 }
                 y[b * arch.classes + Int(trainData.labels[order[offset + b]])] = 1
             }
-            if augment {
-                // tiny random shift, applied per sample in-place
-                for b in 0..<64 {
-                    let dx = Int.random(in: -1...1, using: &rng)
-                    let dy = Int.random(in: -1...1, using: &rng)
-                    if dx == 0 && dy == 0 { continue }
-                    var shifted = [Float](repeating: 0, count: 784)
-                    for yy in 0..<28 {
-                        for xx in 0..<28 {
-                            let sx = xx - dx, sy = yy - dy
-                            guard sx >= 0, sy >= 0, sx < 28, sy < 28 else { continue }
-                            shifted[yy * 28 + xx] = x[b * 784 + sy * 28 + sx]
-                        }
-                    }
-                    for k in 0..<784 { x[b * 784 + k] = shifted[k] }
-                }
-            }
-
             let result = net.forwardBackward(x: x, y: y, alpha: alpha, collectProbs: true)
             net.optimizerStep()
             totalLoss += result.loss
@@ -200,24 +169,14 @@ case "train":
 
     let lockedLR = Float(flags.double("lr", 0.002)) * 0.5
     net.learningRate = lockedLR
-    var bestVal = -1.0
-    var bestWeights: Weights?
     if lockedEpochs > 0 {
         for e in 1...lockedEpochs {
             if flags.flag("cosine") {
                 net.learningRate = lockedLR * 0.5 * (1 + cos(Float.pi * Float(e - 1) / Float(lockedEpochs)))
             }
             epoch(1, "lock \(e)/\(lockedEpochs)")
-            guard valCount > 0 else { continue }
-            let val = net.evaluate(valData, alpha: 1)
-            if val > bestVal {
-                bestVal = val
-                bestWeights = net.rawWeights()
-                print(String(format: "    val %.4f  (best)", val))
-            }
         }
     }
-    if let bestWeights { net.load(bestWeights) }
 
     let finalAcc = net.evaluate(testData, alpha: 1)
     print(String(format: "  test (locked) %.4f", finalAcc))
@@ -246,14 +205,11 @@ case "train":
     }
 
 case "robust":
-    let path = flags.string("model", "Model/quirknet.json")
+    let path = flags.string("model", defaultModel)
     do {
         let file = try loadModel(path)
         let carrier = try loadSigns(flags.string("signs", "signs.txt"))
-        let test = try MNIST.load(
-            imagesPath: "Data/t10k-images-idx3-ubyte",
-            labelsPath: "Data/t10k-labels-idx1-ubyte"
-        )
+        let test = try loadTestSet()
 
         func report(_ label: String, _ weights: Weights) {
             let acc = Evaluation.accuracy(arch: file.arch, weights: weights, on: test)
@@ -291,15 +247,12 @@ case "robust":
     }
 
 case "golden":
-    let modelPath = flags.string("model", "Model/quirknet.json")
+    let modelPath = flags.string("model", defaultModel)
     let outPath = flags.string("out", "Web/golden.json")
     do {
         let file = try loadModel(modelPath)
         let cpu = CPUForward(arch: file.arch, weights: file.asWeights())
-        let test = try MNIST.load(
-            imagesPath: "Data/t10k-images-idx3-ubyte",
-            labelsPath: "Data/t10k-labels-idx1-ubyte"
-        )
+        let test = try loadTestSet()
         func b64(_ values: [Float]) -> String {
             values.withUnsafeBufferPointer { Data(buffer: $0) }.base64EncodedString()
         }
@@ -323,46 +276,8 @@ case "golden":
         fail("golden: \(error)")
     }
 
-case "parity":
-    let path = flags.string("model", "Model/quirknet.json")
-    do {
-        let file = try loadModel(path)
-        let weights = file.asWeights()
-        let carrier = try loadSigns(flags.string("signs", "signs.txt"))
-        let net = try StegoNet(arch: file.arch, carrier: carrier, batch: 64, seed: 1)
-        net.load(weights)
-
-        let test = try MNIST.load(
-            imagesPath: "Data/t10k-images-idx3-ubyte",
-            labelsPath: "Data/t10k-labels-idx1-ubyte"
-        )
-        var x = [Float](repeating: 0, count: 64 * 784)
-        var y = [Float](repeating: 0, count: 64 * file.arch.classes)
-        for b in 0..<64 {
-            for k in 0..<784 { x[b * 784 + k] = test.images[b * 784 + k] }
-            y[b * file.arch.classes + Int(test.labels[b])] = 1
-        }
-        let gpu = net.probabilities(x: x, andOneHot: y, alpha: 1)
-        let cpu = CPUForward(arch: file.arch, weights: weights)
-        var maxDiff: Float = 0
-        var agree = 0
-        for b in 0..<64 {
-            let p = cpu.probabilities(Array(x[b * 784..<(b * 784 + 784)]))
-            var gBest = 0, cBest = 0
-            for c in 0..<file.arch.classes {
-                maxDiff = max(maxDiff, abs(p[c] - gpu[b * file.arch.classes + c]))
-                if gpu[b * file.arch.classes + c] > gpu[b * file.arch.classes + gBest] { gBest = c }
-                if p[c] > p[cBest] { cBest = c }
-            }
-            if gBest == cBest { agree += 1 }
-        }
-        print(String(format: "max prob diff %.6f   argmax agreement %d/64", maxDiff, agree))
-    } catch {
-        fail("parity: \(error)")
-    }
-
 case "verify":
-    let path = flags.string("model", "Model/quirknet.json")
+    let path = flags.string("model", defaultModel)
     let limit = flags.int("limit", 10000)
     do {
         let file = try loadModel(path)
@@ -374,10 +289,7 @@ case "verify":
         print(String(format: "stored acc %.4f", file.accuracy))
         print(String(format: "sign error %.4f", carrier.signErrors(in: weights)))
 
-        let test = try MNIST.load(
-            imagesPath: "Data/t10k-images-idx3-ubyte",
-            labelsPath: "Data/t10k-labels-idx1-ubyte"
-        )
+        let test = try loadTestSet()
         let acc = Evaluation.accuracy(arch: file.arch, weights: weights, on: test, limit: limit)
         print(String(format: "cpu acc    %.4f (%d samples)", acc, limit))
     } catch {

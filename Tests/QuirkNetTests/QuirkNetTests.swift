@@ -2,12 +2,11 @@ import XCTest
 @testable import QuirkNetCore
 
 final class QuirkNetTests: XCTestCase {
-    func testSignMatrixRoundTrip() throws {
-        let matrix = try SignMatrix(rows: ["+-+", "---", "+++"])
+    func testSignMatrixParses() throws {
+        let matrix = try SignMatrix(text: "+-+\n---\n+++\n")
         XCTAssertEqual(matrix.size, 3)
         XCTAssertEqual(matrix.signs, [1, -1, 1, -1, -1, -1, 1, 1, 1])
         XCTAssertEqual(matrix.darkCount, 4)
-        XCTAssertEqual(try SignMatrix(text: matrix.text), matrix)
     }
 
     func testSignMatrixRejectsNonSquare() {
@@ -24,7 +23,7 @@ final class QuirkNetTests: XCTestCase {
 
     /// The shipped model must reproduce the input sign matrix exactly.
     func testPublishedModelMatchesSigns() throws {
-        let modelPath = "Model/quirknet.json"
+        let modelPath = "Web/model.json"
         let signsPath = "signs.txt"
         guard FileManager.default.fileExists(atPath: modelPath),
               FileManager.default.fileExists(atPath: signsPath) else {

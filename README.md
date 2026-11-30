@@ -67,25 +67,28 @@ The carrier survives transformations that preserve signs:
 ## Layout
 
 ```
+signs.txt           the 37×37 carrier input: rows of + and -
 Sources/QuirkNetCore/
-  SignMatrix.swift  load, save and verify the +1/-1 carrier input
+  SignMatrix.swift  load and check the +1/-1 carrier input
   MNIST.swift       IDX loader, normalisation, seeded RNG
   Model.swift       architecture, parameter specs, He init
-  StegoNet.swift    MPSGraph training graph, sign lock, Adam, evaluation
+  Trainer.swift     MPSGraph training graph, sign lock, Adam, evaluation
   Forward.swift     pure-Swift reference forward pass
   Export.swift      base64 weight format
 Sources/quirknet/
-  main.swift        CLI: train, verify, robust, parity, golden
-Web/
-  index.html        draw-a-digit demo
-  model.js          the entire inference pass, in about 100 lines
+  main.swift        CLI: train, verify, robust, golden
+Tests/              sign-matrix parsing, base64 round-trip, model-matches-signs
+Web/                the demo, deployed to GitHub Pages as-is
+  index.html        page
   app.js            drawing pad, preprocessing, result
+  model.js          the entire inference pass, in about 100 lines
   network.js        the network diagram
   viz.js            palettes, the QR close-up and the vote
+  model.json        the shipped model (written by `quirknet train`)
+  golden.json       16 test images with Swift's outputs (written by `quirknet golden`)
   parity.mjs        Node check that JS and Swift agree
-Tests/              sign-matrix round-trip, model-matches-signs
-Model/              quirknet.json, sweep.csv
-signs.txt           the 37x37 carrier input
+Scripts/
+  fetch-mnist.sh    downloads MNIST into Data/ (git-ignored)
 ```
 
 ## Reproduce
@@ -96,12 +99,13 @@ Requires macOS 14+ and Xcode.
 ./Scripts/fetch-mnist.sh
 
 swift run -c release quirknet train --signs signs.txt \
-  --free 12 --locked 30 --cosine --floor 0.02 --seed 4 \
-  --out Model/quirknet.json
+  --free 12 --locked 30 --cosine --floor 0.02 --seed 4    # writes Web/model.json
 
-swift run -c release quirknet verify --model Model/quirknet.json --signs signs.txt --limit 10000
-swift run -c release quirknet robust --model Model/quirknet.json --signs signs.txt
+swift run -c release quirknet verify     # accuracy and sign error of Web/model.json
+swift run -c release quirknet robust     # the transformation table above
+swift run -c release quirknet golden     # refreshes Web/golden.json
 swift test
+node Web/parity.mjs
 ```
 
 Everything runs on the M2 Pro GPU through MetalPerformanceShadersGraph. There is no Python,
